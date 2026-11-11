@@ -10,11 +10,19 @@ pub struct Release {
     pub tree: PathBuf,
 }
 
+/// Where Steam keeps its pid file and client logs.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Steam {
+    pub dir: PathBuf,
+}
+
 /// Everything `mo2` is configured with, as read from `config.toml`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub release: Release,
+    pub steam: Steam,
 }
 
 impl FromStr for Config {
@@ -37,5 +45,6 @@ mod tests {
 
         assert_eq!(config.release.version, "2.5.2");
         assert_eq!(config.release.tree, Path::new("/opt/modorganizer2/2.5.2"));
+        assert_eq!(config.steam.dir, Path::new("/home/user/.steam"));
     }
 }

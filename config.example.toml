@@ -1,0 +1,5 @@
+# The Mod Organizer build every instance is installed from.
+[release]
+version = "2.5.2"
+# The unpacked release, the directory holding ModOrganizer.exe.
+tree = "/opt/modorganizer2/2.5.2"

@@ -17,6 +17,8 @@
         "x86_64-linux"
       ];
 
+      flake.homeManagerModules.default = ./nix/home-manager;
+
       perSystem =
         {
           pkgs,

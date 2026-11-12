@@ -4,6 +4,7 @@ version = "2.5.2"
 # The unpacked release, the directory holding ModOrganizer.exe.
 tree = "/opt/modorganizer2/2.5.2"
 
+# Steam's control directory. Defaults to ~/.steam
 [steam]
 dir = "/home/user/.steam"
 

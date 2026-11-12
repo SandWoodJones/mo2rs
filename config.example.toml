@@ -6,3 +6,10 @@ tree = "/opt/modorganizer2/2.5.2"
 
 [steam]
 dir = "/home/user/.steam"
+
+# One table per instance, keyed by the game's Nexus domain.
+[instances.skyrimspecialedition]
+# The game's Steam app id.
+app_id = 489830
+# Where this instance's Mod Organizer install lives
+dir = "/home/user/games/mo2/skyrim_se"

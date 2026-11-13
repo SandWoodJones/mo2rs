@@ -10,7 +10,8 @@ use serde::Deserialize;
 
 use super::state::{State, StateInputs};
 use super::{
-    game::Game, prefix::Prefix, protontricks::Protontricks, release::Release, steam::Steam,
+    game::Game, prefix::Prefix, protontricks::Protontricks, release::Release, seeds::Seeds,
+    steam::Steam,
 };
 
 /// The `ModOrganizer.ini` a new instance starts with.
@@ -66,6 +67,8 @@ pub struct Instance {
     pub app_id: u32,
     #[serde(default)]
     pub tricks: Vec<String>,
+    #[serde(default)]
+    pub seeds: Seeds,
 }
 
 impl Instance {
@@ -144,7 +147,16 @@ impl Instance {
                 .map(|(name, font)| (name.clone(), font.file.clone()))
                 .collect(),
             tweaks: prefix.to_string(),
+            prefix_seeds: self
+                .seeds
+                .prefix
+                .iter()
+                .map(|(path, file)| (path.as_ref().to_path_buf(), file.clone()))
+                .collect(),
         };
+
+        // MO2 creates profiles after the first sync so they're seeded even when in sync.
+        self.seed_profiles()?;
 
         let previous = State::load(&self.dir);
         if !force
@@ -178,7 +190,9 @@ impl Instance {
             game_dir: game.dir.clone(),
             version: release.version.clone(),
         };
-        Self::seed(&self.dir.join(Self::MOD_ORGANIZER_INI), &ini.to_string())?;
+        Self::seed(&self.dir.join(Self::MOD_ORGANIZER_INI), |path| {
+            fs::write(path, ini.to_string())
+        })?;
 
         // MO2 reads `nxmhandler.ini` from its own directory and from AppData.
         // `noregister` keeps it from claiming `nxm://` links, which `mo2 nxm` handles.
@@ -186,13 +200,20 @@ impl Instance {
             .prefix
             .join("drive_c/users/steamuser/AppData/Local/ModOrganizer");
         for dir in [&self.dir, &app_data] {
-            Self::seed(
-                &dir.join(Self::NXM_HANDLER_INI),
-                indoc! {"
-                    [General]
-                    noregister=true
-                "},
-            )?;
+            Self::seed(&dir.join(Self::NXM_HANDLER_INI), |path| {
+                fs::write(
+                    path,
+                    indoc! {"
+                        [General]
+                        noregister=true
+                    "},
+                )
+            })?;
+        }
+
+        let drive_c = game.prefix.join("drive_c");
+        for (path, file) in &inputs.prefix_seeds {
+            Self::seed(&drive_c.join(path), |path| Self::copy_writable(file, path))?;
         }
 
         // games started outside Steam read this to attach to it.
@@ -356,8 +377,36 @@ impl Instance {
         Ok(())
     }
 
-    /// Writes `contents` to `path` unless something is already there.
-    fn seed(path: &Path, contents: &str) -> eyre::Result<()> {
+    /// Copies the profile seeds into every profile in this instance.
+    fn seed_profiles(&self) -> eyre::Result<()> {
+        let profiles = self.dir.join("profiles");
+        let entries = match fs::read_dir(&profiles) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(error)
+                    .wrap_err_with(|| format!("failed to read {}", profiles.display()));
+            }
+        };
+
+        for entry in entries {
+            let profile = entry
+                .wrap_err_with(|| format!("failed to list {}", profiles.display()))?
+                .path();
+            if !profile.is_dir() {
+                continue;
+            }
+
+            for (path, file) in &self.seeds.profile {
+                Self::seed(&profile.join(path), |path| Self::copy_writable(file, path))?;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Creates `path` with `create` unless something is already there.
+    fn seed(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>) -> eyre::Result<()> {
         if path.exists() {
             return Ok(());
         }
@@ -365,8 +414,8 @@ impl Instance {
         tracing::info!("seeding {}", path.display());
         path.parent()
             .map_or(Ok(()), fs::create_dir_all) // creates the parent directories, or is `Ok` if `path` has no parent.
-            .and_then(|()| fs::write(path, contents)) // writes only if the directories were created.
-            .wrap_err_with(|| format!("failed to write {}", path.display()))
+            .and_then(|()| create(path)) // creates only if the directories were created.
+            .wrap_err_with(|| format!("failed to seed {}", path.display()))
     }
 
     /// Copies `source` to `destination`, making the copy writable by its owner.

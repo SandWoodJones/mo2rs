@@ -5,6 +5,7 @@ mod notifications;
 mod prefix;
 mod protontricks;
 mod release;
+mod seeds;
 mod state;
 mod steam;
 

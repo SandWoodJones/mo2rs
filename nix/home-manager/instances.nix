@@ -35,9 +35,22 @@
                 default = [ ];
                 description = "winetricks verbs installed into this game's Proton prefix.";
               };
+
+              seeds = {
+                prefix = lib.mkOption {
+                  type = lib.types.attrsOf lib.types.path;
+                  default = { };
+                  description = "Files copied into this game's Proton prefix when nothing is at their path yet, keyed by that path under drive_c.";
+                };
+
+                profile = lib.mkOption {
+                  type = lib.types.attrsOf lib.types.path;
+                  default = { };
+                  description = "Files copied for every Mod Organizer profile in this instance when nothing is at their path yet, keyed by that path in the profile.";
+                };
+              };
             };
           }
-
         );
         default = { };
         description = "Mod Organizer instances, keyed by the game's Nexus domain.";

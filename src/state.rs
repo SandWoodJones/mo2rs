@@ -14,6 +14,8 @@ pub struct StateInputs {
     pub tricks: Vec<String>,
     /// Each font's file, keyed by the name it's linked under in the prefix.
     pub fonts: BTreeMap<String, PathBuf>,
+    // Each prefix seed's file, keyed by its path under `drive_c`
+    pub prefix_seeds: BTreeMap<PathBuf, PathBuf>,
     /// The `.reg` text imported into the prefix
     pub tweaks: String,
 }

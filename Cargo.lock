@@ -536,6 +536,7 @@ dependencies = [
  "serde",
  "steamlocate",
  "strum",
+ "thiserror",
  "toml",
  "tracing",
  "tracing-subscriber",

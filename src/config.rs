@@ -104,6 +104,14 @@ mod tests {
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id, 489_830);
+        assert_eq!(
+            skyrim.seeds.prefix[Path::new("users/steamuser/AppData/Local/LOOT/settings.toml")],
+            Path::new("/home/user/mo2-seeds/loot-settings.toml")
+        );
+        assert_eq!(
+            skyrim.seeds.profile[Path::new("SkyrimCustom.ini")],
+            Path::new("/home/user/mo2-seeds/SkyrimCustom.ini")
+        );
     }
 
     #[test]

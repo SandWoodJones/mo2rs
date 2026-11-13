@@ -30,3 +30,11 @@ dir = "/home/user/games/mo2/skyrim_se"
 app_id = 489830
 # winetricks verbs installed into this game's Proton prefix. Defaults to none.
 tricks = ["xaudio2_7=native", "xact", "d3dcompiler_43", "d3dcompiler_47"]
+
+# Files copied into this game's Proton prefix when nothing is at their path yet, keyed by that path under drive_c. Defaults to none.
+[instances.skyrimspecialedition.seeds.prefix]
+"users/steamuser/AppData/Local/LOOT/settings.toml" = "/home/user/mo2-seeds/loot-settings.toml"
+
+# Files copied for every Mod Organizer profile in this instance when nothing is at their path yet, keyed by that path in the profile. Defaults to none.
+[instances.skyrimspecialedition.seeds.profile]
+"SkyrimCustom.ini" = "/home/user/mo2-seeds/SkyrimCustom.ini"

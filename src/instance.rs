@@ -1,6 +1,7 @@
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::{fmt, fs, io, os::unix::process::CommandExt, process::Command};
+use std::process::{Command, Stdio};
+use std::{ffi::OsString, fmt, fs, io, os::unix::process::CommandExt};
 
 use color_eyre::eyre::{self, Context, eyre};
 use indoc::{indoc, writedoc};
@@ -69,6 +70,14 @@ impl Instance {
     const SEEDED: [&str; 2] = [Self::MOD_ORGANIZER_INI, Self::NXM_HANDLER_INI];
     /// Release entries `sync` copies as they're written to.
     const COPIED: [&str; 3] = ["plugins", Self::MOD_ORGANIZER_EXE, "nxmhandler.exe"];
+    /// Entries of `dir` that `teardown` keeps.
+    const KEPT: [&str; 5] = [
+        "mods",
+        "downloads",
+        "overwrite",
+        "profiles",
+        Self::MOD_ORGANIZER_INI,
+    ];
 
     /// Starts this instance's Mod Organizer in place of `mo2`.
     pub fn launch(&self, steam: &Steam) -> eyre::Report {
@@ -143,6 +152,54 @@ impl Instance {
         Ok(())
     }
 
+    /// Deletes everything in this instance that `sync` can recreate.
+    pub fn teardown(&self) -> eyre::Result<()> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(error)
+                    .wrap_err_with(|| format!("failed to read {}", self.dir.display()));
+            }
+        };
+
+        let mut names = entries
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<Vec<OsString>>>()
+            .wrap_err_with(|| format!("failed to list {}", self.dir.display()))?;
+        names.sort();
+
+        let (kept, removable): (Vec<OsString>, Vec<OsString>) = names
+            .into_iter()
+            .partition(|name| Self::KEPT.iter().any(|kept| name == *kept));
+        if !removable.is_empty() {
+            eyre::ensure!(
+                !Self::mod_organizer_running()?,
+                "Mod Organizer is running. Close it, then re-run."
+            );
+            tracing::info!("removing {} entries", removable.len());
+            for name in &removable {
+                let path = self.dir.join(name);
+                Self::remove(&path)
+                    .wrap_err_with(|| format!("failed to remove {}", path.display()))?;
+            }
+        }
+
+        if kept.is_empty() {
+            fs::remove_dir(&self.dir)
+                .wrap_err_with(|| format!("failed to remove {}", self.dir.display()))?;
+            tracing::info!("removed {}", self.dir.display());
+        } else {
+            let kept: Vec<String> = kept
+                .iter()
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect();
+            tracing::info!("kept {}", kept.join(", "));
+        }
+
+        Ok(())
+    }
+
     /// Links every entry of `release` into this instance, copying the ones Mod Organizer writes to.
     fn link_release(&self, release: &Release) -> eyre::Result<()> {
         tracing::info!("linking Mod Organizer {}", release.version);
@@ -207,6 +264,16 @@ impl Instance {
         let mut permissions = fs::metadata(destination)?.permissions();
         permissions.set_mode(permissions.mode() | extra_mode);
         fs::set_permissions(destination, permissions)
+    }
+
+    /// Whether any Mod Organizer is running under Wine.
+    fn mod_organizer_running() -> eyre::Result<bool> {
+        let status = Command::new("pgrep")
+            .args(["-f", r"Z:.*ModOrganizer\.exe"])
+            .stdout(Stdio::null())
+            .status()
+            .wrap_err("failed to run pgrep")?;
+        Ok(status.success())
     }
 
     /// Removes whatever is at `path`, if anything.

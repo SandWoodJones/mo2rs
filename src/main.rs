@@ -61,12 +61,15 @@ impl Cli {
             Command::Sync => {
                 let mut failed: Vec<&str> = Vec::new();
                 for (slug, instance) in &config.instances {
-                    if !instance.enable {
-                        continue;
-                    }
+                    let result = if instance.enable {
+                        tracing::info!("syncing {slug}");
+                        instance.sync(&config.release, &config.steam)
+                    } else {
+                        tracing::info!("tearing down {slug}");
+                        instance.teardown()
+                    };
 
-                    tracing::info!("syncing {slug}");
-                    if let Err(error) = instance.sync(&config.release, &config.steam) {
+                    if let Err(error) = result {
                         tracing::error!("failed to sync {slug}: {error:#}");
                         failed.push(slug);
                     }

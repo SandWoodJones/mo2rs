@@ -12,7 +12,7 @@
               enable = lib.mkOption {
                 type = lib.types.bool;
                 default = false;
-                description = "Whether `mo2 sync` installs this instance.";
+                description = "Whether `mo2 sync` installs this instance. Disabling it makes `mo2 sync` delete everything it can recreate, keeping mods, downloads, overwrite, profiles and ModOrganizer.ini.";
               };
 
               game_name = lib.mkOption {

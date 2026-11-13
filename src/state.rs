@@ -1,16 +1,19 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{collections::BTreeSet, fs};
 
 use color_eyre::eyre::{self, Context};
 use serde::{Deserialize, Serialize};
 
-/// The release, tricks and tweaks `mo2 sync` installs into an instance.
+/// The configuration `mo2 sync` installs an instance from.
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StateInputs {
     pub release_tree: PathBuf,
     /// Every winetricks verb installed in the prefix, in order.
     pub tricks: Vec<String>,
+    /// Each font's file, keyed by the name it's linked under in the prefix.
+    pub fonts: BTreeMap<String, PathBuf>,
     /// The `.reg` text imported into the prefix
     pub tweaks: String,
 }

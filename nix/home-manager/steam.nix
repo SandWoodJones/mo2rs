@@ -10,7 +10,7 @@
         type = lib.types.str;
         default = "${config.home.homeDirectory}/.steam";
         defaultText = lib.literalExpression ''"''${config.home.homeDirectory}/.steam"'';
-        description = "Steam's control directory, holding steam.pid and the client's logs";
+        description = "Steam's control directory, holding steam.pid and the client's logs.";
       };
     };
   };

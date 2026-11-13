@@ -26,7 +26,7 @@
         '';
       });
       defaultText = lib.literalMD "Mod Organizer 2.5.2, the upstream Windows release";
-      description = "The Mod Organizer build instances are installed from";
+      description = "The Mod Organizer build instances are installed from.";
     };
 
     settings = lib.mkOption {
@@ -35,13 +35,13 @@
           version = lib.mkOption {
             type = lib.types.str;
             readOnly = true;
-            description = "The Mod Organizer version, recorded in every instance's ModOrganizer.ini";
+            description = "The Mod Organizer version, recorded in every instance's ModOrganizer.ini.";
           };
 
           tree = lib.mkOption {
             type = lib.types.str;
             readOnly = true;
-            description = "The unpacked release, the directory holding ModOrganizer.exe";
+            description = "The unpacked release, the directory holding ModOrganizer.exe.";
           };
         };
       };

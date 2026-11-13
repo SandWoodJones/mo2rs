@@ -4,20 +4,29 @@ version = "2.5.2"
 # The unpacked release, the directory holding ModOrganizer.exe.
 tree = "/opt/modorganizer2/2.5.2"
 
-# Steam's control directory. Defaults to ~/.steam
+# Steam's control directory. Defaults to ~/.steam.
 [steam]
 dir = "/home/user/.steam"
+
+# A font installed into every instance's Proton prefix. Defaults to none.
+[[prefix.fonts]]
+# The font file, linked into the prefix's Windows fonts directory.
+file = "/usr/share/fonts/TTF/DejaVuSans.ttf"
+# The family name the font reports to Windows.
+family = "DejaVu Sans"
+# Font families Wine should resolve to this one. Defaults to none.
+replaces = ["Segoe UI", "MS Shell Dlg", "MS Shell Dlg 2"]
 
 # One table per instance, keyed by the game's Nexus domain.
 [instances.skyrimspecialedition]
 # Whether `mo2 sync` installs this instance.
 # Disabling it makes `mo2 sync` delete everything it can recreate, keeping mods, downloads, overwrite, profiles and ModOrganizer.ini.
 enable = true
-# Mod Organizer's own name for the game
+# Mod Organizer's own name for the game.
 game_name = "Skyrim Special Edition"
-# Where this instance's Mod Organizer install lives
+# The directory this instance's Mod Organizer is installed into.
 dir = "/home/user/games/mo2/skyrim_se"
 # The game's Steam app id.
 app_id = 489830
-# winetricks verbs this game needs. Defaults to none.
+# winetricks verbs installed into this game's Proton prefix. Defaults to none.
 tricks = ["xaudio2_7=native", "xact", "d3dcompiler_43", "d3dcompiler_47"]

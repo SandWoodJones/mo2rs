@@ -2,6 +2,7 @@ mod config;
 mod game;
 mod instance;
 mod notifications;
+mod prefix;
 mod protontricks;
 mod release;
 mod state;
@@ -69,7 +70,7 @@ impl Cli {
                 for (slug, instance) in &config.instances {
                     let result = if instance.enable {
                         tracing::info!("syncing {slug}");
-                        instance.sync(&config.release, &config.steam, force)
+                        instance.sync(&config.release, &config.prefix, &config.steam, force)
                     } else {
                         tracing::info!("tearing down {slug}");
                         instance.teardown()

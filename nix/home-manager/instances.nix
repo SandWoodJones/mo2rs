@@ -22,7 +22,7 @@
 
               dir = lib.mkOption {
                 type = lib.types.str;
-                description = "Where this instance's Mod Organizer install lives.";
+                description = "The directory this instance's Mod Organizer is installed into.";
               };
 
               app_id = lib.mkOption {
@@ -33,7 +33,7 @@
               tricks = lib.mkOption {
                 type = lib.types.listOf lib.types.str;
                 default = [ ];
-                description = "winetricks verbs this game needs.";
+                description = "winetricks verbs installed into this game's Proton prefix.";
               };
             };
           }

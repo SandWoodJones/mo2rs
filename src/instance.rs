@@ -1,14 +1,17 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::{collections::BTreeSet, ffi::OsString, fmt, fs, io, os::unix::process::CommandExt};
+use std::{ffi::OsString, fmt, fs, io, os::unix::process::CommandExt};
 
 use color_eyre::eyre::{self, Context, eyre};
 use indoc::{indoc, writedoc};
 use serde::Deserialize;
 
 use super::state::{State, StateInputs};
-use super::{game::Game, protontricks::Protontricks, release::Release, steam::Steam};
+use super::{
+    game::Game, prefix::Prefix, protontricks::Protontricks, release::Release, steam::Steam,
+};
 
 /// The `ModOrganizer.ini` a new instance starts with.
 struct ModOrganizerIni {
@@ -73,14 +76,6 @@ impl Instance {
 
     /// winetricks verbs every MO2 prefix gets.
     const COMMON_TRICKS: [&str; 4] = ["win10", "arial", "fontsmooth=rgb", "vcrun2022"];
-    /// The registry values every MO2 prefix gets, as a `.reg` file.
-    const TWEAKS: &str = indoc! {r#"
-        Windows Registry Editor Version 5.00
-
-        [HKEY_CURRENT_USER\Environment]
-        "QT_QPA_PLATFORM"="windows:fontengine=freetype"
-        "QTWEBENGINE_CHROMIUM_FLAGS"="--no-sandbox --single-process --font-render-hinting=medium --enable-lcd-text"
-    "#};
 
     /// Release entries `sync` seeds instead of linking.
     const SEEDED: [&str; 2] = [Self::MOD_ORGANIZER_INI, Self::NXM_HANDLER_INI];
@@ -129,7 +124,13 @@ impl Instance {
     }
 
     /// Installs this instance from `release` for its Steam game.
-    pub fn sync(&self, release: &Release, steam: &Steam, force: bool) -> eyre::Result<()> {
+    pub fn sync(
+        &self,
+        release: &Release,
+        prefix: &Prefix,
+        steam: &Steam,
+        force: bool,
+    ) -> eyre::Result<()> {
         let inputs = StateInputs {
             release_tree: release.tree.clone(),
             tricks: Self::COMMON_TRICKS
@@ -137,7 +138,12 @@ impl Instance {
                 .map(ToString::to_string)
                 .chain(self.tricks.iter().cloned())
                 .collect(),
-            tweaks: Self::TWEAKS.to_string(),
+            fonts: prefix
+                .fonts
+                .iter()
+                .map(|(name, font)| (name.clone(), font.file.clone()))
+                .collect(),
+            tweaks: prefix.to_string(),
         };
 
         let previous = State::load(&self.dir);
@@ -160,10 +166,11 @@ impl Instance {
         }
         tracing::info!("game at {}", game.dir.display());
 
-        let linked = self.link_release(
-            release,
-            previous.map(|state| state.linked).unwrap_or_default(),
-        )?;
+        let (previous_linked, previous_fonts) = previous
+            .map(|state| (state.linked, state.inputs.fonts))
+            .unwrap_or_default(); // both empty without a stamp.
+        let linked = self.link_release(release, previous_linked)?;
+        Self::link_fonts(&game.prefix, &inputs.fonts, &previous_fonts)?;
 
         // `seed` never overwrites, so MO2's own edits to its ini survive syncs.
         let ini = ModOrganizerIni {
@@ -314,6 +321,39 @@ impl Instance {
         }
 
         Ok(linked)
+    }
+
+    /// Links `fonts` into the prefix's Windows fonts directory.
+    fn link_fonts(
+        prefix: &Path,
+        fonts: &BTreeMap<String, PathBuf>,
+        previous: &BTreeMap<String, PathBuf>,
+    ) -> eyre::Result<()> {
+        let dir = prefix.join("drive_c/windows/Fonts");
+        fs::create_dir_all(&dir).wrap_err_with(|| format!("failed to create {}", dir.display()))?;
+
+        for (name, file) in fonts {
+            let link = dir.join(name);
+            // true unless `link` is already a link to `file`
+            if !fs::read_link(&link).is_ok_and(|target| target == *file) {
+                tracing::info!("installing font {name}");
+                Self::remove(&link)
+                    .and_then(|()| symlink(file, &link))
+                    .wrap_err_with(|| format!("failed to link {}", link.display()))?;
+            }
+        }
+
+        // remove fonts linked by the previous sync but no longer in the config.
+        for name in previous.keys().filter(|name| !fonts.contains_key(*name)) {
+            let link = dir.join(name);
+            if link.is_symlink() {
+                tracing::info!("removing stale font {name}");
+                fs::remove_file(&link)
+                    .wrap_err_with(|| format!("failed to remove {}", link.display()))?;
+            }
+        }
+
+        Ok(())
     }
 
     /// Writes `contents` to `path` unless something is already there.

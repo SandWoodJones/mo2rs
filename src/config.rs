@@ -5,13 +5,15 @@ use color_eyre::eyre::{self, Context};
 use etcetera::BaseStrategy;
 use serde::{Deserialize, Deserializer, de::DeserializeSeed};
 
-use super::{instance::Instance, release::Release, steam::Steam};
+use super::{instance::Instance, prefix::Prefix, release::Release, steam::Steam};
 
 /// `config.toml` as written before unseriazable defaults.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
     release: Release,
+    #[serde(default)]
+    prefix: Prefix,
     steam: Option<Steam>,
     #[serde(default)]
     instances: BTreeMap<String, Instance>,
@@ -21,6 +23,7 @@ struct ConfigFile {
 pub struct Config {
     pub release: Release,
     pub steam: Steam,
+    pub prefix: Prefix,
     /// Keyed by slug.
     pub instances: BTreeMap<String, Instance>,
 }
@@ -60,6 +63,7 @@ impl<'de> DeserializeSeed<'de> for ConfigDefaults {
         Ok(Config {
             release: file.release,
             steam: file.steam.unwrap_or_else(|| Steam::in_home(&self.home)),
+            prefix: file.prefix,
             instances: file.instances,
         })
     }
@@ -87,6 +91,13 @@ mod tests {
         assert_eq!(config.release.version, "2.5.2");
         assert_eq!(config.release.tree, Path::new("/opt/modorganizer2/2.5.2"));
         assert_eq!(config.steam.dir, Path::new("/home/user/.steam"));
+
+        let dejavu = &config.prefix.fonts["DejaVuSans.ttf"];
+        assert_eq!(dejavu.family, "DejaVu Sans");
+        assert_eq!(
+            dejavu.replaces,
+            ["Segoe UI", "MS Shell Dlg", "MS Shell Dlg 2"]
+        );
 
         let skyrim = &config.instances["skyrimspecialedition"];
         assert!(skyrim.enable);

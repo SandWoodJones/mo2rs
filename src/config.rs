@@ -1,40 +1,11 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::{collections::BTreeMap, fs};
 
-use serde::de::DeserializeSeed;
-use serde::{Deserialize, Deserializer};
+use color_eyre::eyre::{self, Context};
+use etcetera::BaseStrategy;
+use serde::{Deserialize, Deserializer, de::DeserializeSeed};
 
-/// The Mod Organizer build every instance is installed from.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Release {
-    pub version: String,
-    pub tree: PathBuf,
-}
-
-/// Where Steam keeps its pid file and client logs.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Steam {
-    pub dir: PathBuf,
-}
-
-impl Steam {
-    /// Where the Steam client writes `steam.pid`.
-    fn in_home(home: &Path) -> Self {
-        Self {
-            dir: home.join(".steam"),
-        }
-    }
-}
-
-/// One Mod Organizer install, set up for one Steam game.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Instance {
-    pub app_id: u32,
-    pub dir: PathBuf,
-}
+use super::{instance::Instance, release::Release, steam::Steam};
 
 /// `config.toml` as written before unseriazable defaults.
 #[derive(Deserialize)]
@@ -52,6 +23,28 @@ pub struct Config {
     pub steam: Steam,
     /// Keyed by slug.
     pub instances: BTreeMap<String, Instance>,
+}
+
+impl Config {
+    /// Reads `path`, or `$XDG_CONFIG_HOME/mo2rs/config.toml` by default.
+    pub fn load(path: Option<&Path>) -> eyre::Result<Self> {
+        let base =
+            etcetera::choose_base_strategy().wrap_err("failed to find the home directory")?;
+
+        let defaults = ConfigDefaults {
+            home: base.home_dir().to_path_buf(),
+        };
+
+        let path = path.map_or_else(
+            || base.config_dir().join("mo2rs/config.toml"),
+            Path::to_path_buf,
+        );
+        let text = fs::read_to_string(&path)
+            .wrap_err_with(|| format!("failed to read {}", path.display()))?;
+        toml::Deserializer::parse(&text)
+            .and_then(|deserializer| defaults.deserialize(deserializer))
+            .wrap_err_with(|| format!("failed to parse {}", path.display()))
+    }
 }
 
 pub struct ConfigDefaults {

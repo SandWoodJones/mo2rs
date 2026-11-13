@@ -89,8 +89,10 @@ mod tests {
         assert_eq!(config.steam.dir, Path::new("/home/user/.steam"));
 
         let skyrim = &config.instances["skyrimspecialedition"];
-        assert_eq!(skyrim.app_id, 489_830);
+        assert!(skyrim.enable);
+        assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
+        assert_eq!(skyrim.app_id, 489_830);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 mod config;
+mod game;
 mod instance;
 mod notifications;
 mod release;
@@ -19,6 +20,8 @@ use notifications::Notifications;
 enum Command {
     /// Starts an instance's Mod Organizer.
     Launch { slug: String },
+    /// Installs every enabled instance.
+    Sync,
 }
 
 /// Launches Mod Organizer 2 instances under Proton.
@@ -54,6 +57,23 @@ impl Cli {
                     .get(&slug)
                     .ok_or_eyre(format!("no instance is called {slug}"))?;
                 Err(instance.launch(&config.steam)).wrap_err(format!("failed to launch {slug}"))
+            }
+            Command::Sync => {
+                let mut failed: Vec<&str> = Vec::new();
+                for (slug, instance) in &config.instances {
+                    if !instance.enable {
+                        continue;
+                    }
+
+                    tracing::info!("syncing {slug}");
+                    if let Err(error) = instance.sync(&config.release, &config.steam) {
+                        tracing::error!("failed to sync {slug}: {error:#}");
+                        failed.push(slug);
+                    }
+                }
+
+                eyre::ensure!(failed.is_empty(), "failed to sync {}", failed.join(", "));
+                Ok(())
             }
         }
     }

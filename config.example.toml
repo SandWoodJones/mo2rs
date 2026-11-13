@@ -10,7 +10,11 @@ dir = "/home/user/.steam"
 
 # One table per instance, keyed by the game's Nexus domain.
 [instances.skyrimspecialedition]
-# The game's Steam app id.
-app_id = 489830
+# Whether `mo2 sync` installs this instance.
+enable = true
+# Mod Organizer's own name for the game
+game_name = "Skyrim Special Edition"
 # Where this instance's Mod Organizer install lives
 dir = "/home/user/games/mo2/skyrim_se"
+# The game's Steam app id.
+app_id = 489830

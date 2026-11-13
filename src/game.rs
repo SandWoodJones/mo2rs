@@ -1,0 +1,31 @@
+use std::path::PathBuf;
+
+use color_eyre::eyre::{self, Context, OptionExt};
+use steamlocate::SteamDir;
+
+use super::steam::Steam;
+
+/// A Steam game's install directory and its Proton prefix.
+pub struct Game {
+    pub dir: PathBuf,
+    pub prefix: PathBuf,
+}
+
+impl Game {
+    /// Finds the game Steam installed under `app_id`
+    pub fn find(steam: &Steam, app_id: u32) -> eyre::Result<Self> {
+        let steam_dir = SteamDir::from_dir(&steam.dir.join("root"))  // `root` links to the Steam install, which lists every library.
+            .wrap_err_with(|| format!("failed to read Steam at {}", steam.dir.display()))?;
+        let (app, library) = steam_dir
+            .find_app(app_id)
+            .wrap_err_with(|| format!("failed to look up Steam app {app_id}"))?
+            .ok_or_eyre(format!("Steam app {app_id} isn't installed"))?;
+
+        Ok(Self {
+            dir: library.resolve_app_dir(&app),
+            prefix: library
+                .path()
+                .join(format!("steamapps/compatdata/{app_id}/pfx")),
+        })
+    }
+}

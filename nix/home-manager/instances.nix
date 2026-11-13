@@ -9,14 +9,25 @@
         type = lib.types.attrsOf (
           lib.types.submodule {
             options = {
-              app_id = lib.mkOption {
-                type = lib.types.ints.u32;
-                description = "The game's Steam app id.";
+              enable = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = "Whether `mo2 sync` installs this instance.";
+              };
+
+              game_name = lib.mkOption {
+                type = lib.types.str;
+                description = "Mod Organizer's own name for the game.";
               };
 
               dir = lib.mkOption {
                 type = lib.types.str;
                 description = "Where this instance's Mod Organizer install lives.";
+              };
+
+              app_id = lib.mkOption {
+                type = lib.types.ints.u32;
+                description = "The game's Steam app id.";
               };
             };
           }

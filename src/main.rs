@@ -3,6 +3,7 @@ mod game;
 mod instance;
 mod notifications;
 mod release;
+mod state;
 mod steam;
 
 use std::io::{self, IsTerminal};
@@ -18,10 +19,14 @@ use notifications::Notifications;
 
 #[derive(Subcommand)]
 enum Command {
-    /// Starts an instance's Mod Organizer.
+    /// Starts an instance's Mod Organizer in its game's Proton prefix, starting Steam first if needed.
     Launch { slug: String },
-    /// Installs every enabled instance.
-    Sync,
+    /// Installs every enabled instance and tears down every disabled one.
+    Sync {
+        /// Reinstall instances that are already in sync.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 /// Launches Mod Organizer 2 instances under Proton.
@@ -58,12 +63,12 @@ impl Cli {
                     .ok_or_eyre(format!("no instance is called {slug}"))?;
                 Err(instance.launch(&config.steam)).wrap_err(format!("failed to launch {slug}"))
             }
-            Command::Sync => {
+            Command::Sync { force } => {
                 let mut failed: Vec<&str> = Vec::new();
                 for (slug, instance) in &config.instances {
                     let result = if instance.enable {
                         tracing::info!("syncing {slug}");
-                        instance.sync(&config.release, &config.steam)
+                        instance.sync(&config.release, &config.steam, force)
                     } else {
                         tracing::info!("tearing down {slug}");
                         instance.teardown()

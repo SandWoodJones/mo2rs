@@ -1,13 +1,13 @@
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::{ffi::OsString, fmt, fs, io, os::unix::process::CommandExt};
+use std::{collections::BTreeSet, ffi::OsString, fmt, fs, io, os::unix::process::CommandExt};
 
 use color_eyre::eyre::{self, Context, eyre};
 use indoc::{indoc, writedoc};
 use serde::Deserialize;
 
-use super::{game::Game, release::Release, steam::Steam};
+use super::{game::Game, release::Release, state::State, steam::Steam};
 
 /// The `ModOrganizer.ini` a new instance starts with.
 struct ModOrganizerIni {
@@ -25,6 +25,7 @@ impl fmt::Display for ModOrganizerIni {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let game_path = self.game_dir.display().to_string().replace('/', r"\\");
 
+        // `first_start=false` skips MO2's first-run wizard.
         writedoc!(
             f,
             "
@@ -70,6 +71,12 @@ impl Instance {
     const SEEDED: [&str; 2] = [Self::MOD_ORGANIZER_INI, Self::NXM_HANDLER_INI];
     /// Release entries `sync` copies as they're written to.
     const COPIED: [&str; 3] = ["plugins", Self::MOD_ORGANIZER_EXE, "nxmhandler.exe"];
+    /// Entries whose loss makes `sync` reinstall an instance it thinks is in sync.
+    const OWNED: [&str; 3] = [
+        Self::MOD_ORGANIZER_EXE,
+        Self::MOD_ORGANIZER_INI,
+        Self::NXM_HANDLER_INI,
+    ];
     /// Entries of `dir` that `teardown` keeps.
     const KEPT: [&str; 5] = [
         "mods",
@@ -102,11 +109,23 @@ impl Instance {
             .current_dir(&self.dir)
             .exec(); // swaps the running `mo2` process for protontricks-launch.
 
+        // `exec` only returns if it failed.
         eyre::Report::new(error).wrap_err("failed to run protontricks-launch")
     }
 
     /// Installs this instance from `release` for its Steam game.
-    pub fn sync(&self, release: &Release, steam: &Steam) -> eyre::Result<()> {
+    pub fn sync(&self, release: &Release, steam: &Steam, force: bool) -> eyre::Result<()> {
+        let previous = State::load(&self.dir);
+        if !force
+            && previous
+                .as_ref()
+                .is_some_and(|state| state.installed_from(release))
+            && Self::OWNED.iter().all(|name| self.dir.join(name).exists())
+        {
+            tracing::info!("already in sync");
+            return Ok(());
+        }
+
         let game = Game::find(steam, self.app_id)?;
         if !game.prefix.join("drive_c").is_dir() {
             eyre::bail!(
@@ -116,8 +135,12 @@ impl Instance {
         }
         tracing::info!("game at {}", game.dir.display());
 
-        self.link_release(release)?;
+        let linked = self.link_release(
+            release,
+            previous.map(|state| state.linked).unwrap_or_default(),
+        )?;
 
+        // `seed` never overwrites, so MO2's own edits to its ini survive syncs.
         let ini = ModOrganizerIni {
             game_name: self.game_name.clone(),
             game_dir: game.dir.clone(),
@@ -149,7 +172,11 @@ impl Instance {
                 .wrap_err_with(|| format!("failed to write {}", marker.display()))?;
         }
 
-        Ok(())
+        State {
+            release_tree: release.tree.clone(),
+            linked,
+        }
+        .save(&self.dir)
     }
 
     /// Deletes everything in this instance that `sync` can recreate.
@@ -164,8 +191,8 @@ impl Instance {
         };
 
         let mut names = entries
-            .map(|entry| entry.map(|entry| entry.file_name()))
-            .collect::<io::Result<Vec<OsString>>>()
+            .map(|entry| entry.map(|entry| entry.file_name())) // each item is an `io::Result<DirEntry>` which we `map`, turning an `Ok` into its name. `Err`s passthrough.
+            .collect::<io::Result<Vec<OsString>>>() // stops at the first `Err`.
             .wrap_err_with(|| format!("failed to list {}", self.dir.display()))?;
         names.sort();
 
@@ -201,13 +228,19 @@ impl Instance {
     }
 
     /// Links every entry of `release` into this instance, copying the ones Mod Organizer writes to.
-    fn link_release(&self, release: &Release) -> eyre::Result<()> {
+    fn link_release(
+        &self,
+        release: &Release,
+        previous: BTreeSet<PathBuf>,
+    ) -> eyre::Result<BTreeSet<PathBuf>> {
         tracing::info!("linking Mod Organizer {}", release.version);
         fs::create_dir_all(&self.dir)
             .wrap_err_with(|| format!("failed to create {}", self.dir.display()))?;
 
+        let mut linked = BTreeSet::new();
         let entries = fs::read_dir(&release.tree)
             .wrap_err_with(|| format!("failed to read {}", release.tree.display()))?;
+
         for entry in entries {
             let source = entry
                 .wrap_err_with(|| format!("failed to list {}", release.tree.display()))?
@@ -217,20 +250,37 @@ impl Instance {
             };
             let destination = self.dir.join(name);
 
+            // `sync` seeds these itself after linking.
             if Self::SEEDED.iter().any(|seeded| name == *seeded) {
                 continue;
             }
+            // a link into a read-only tree can't be written through so the file is copied.
             if Self::COPIED.iter().any(|copied| name == *copied) {
                 Self::copy_writable(&source, &destination)
                     .wrap_err_with(|| format!("failed to copy {}", source.display()))?;
-            } else if !fs::read_link(&destination).is_ok_and(|target| target == source) {
-                Self::remove(&destination)
-                    .and_then(|()| symlink(&source, &destination))
-                    .wrap_err_with(|| format!("failed to link {}", destination.display()))?;
+            } else {
+                linked.insert(PathBuf::from(name));
+
+                // true unless `destination` is already a link to `source`.
+                if !fs::read_link(&destination).is_ok_and(|target| target == source) {
+                    Self::remove(&destination)
+                        .and_then(|()| symlink(&source, &destination))
+                        .wrap_err_with(|| format!("failed to link {}", destination.display()))?;
+                }
             }
         }
 
-        Ok(())
+        // Remove entries linked by the previous release but not by this one. Only removes symlinks.
+        for name in previous.difference(&linked) {
+            let path = self.dir.join(name);
+            if path.is_symlink() {
+                tracing::info!("removing stale {}", name.display());
+                fs::remove_file(&path)
+                    .wrap_err_with(|| format!("failed to remove {}", path.display()))?;
+            }
+        }
+
+        Ok(linked)
     }
 
     /// Writes `contents` to `path` unless something is already there.
@@ -241,24 +291,26 @@ impl Instance {
 
         tracing::info!("seeding {}", path.display());
         path.parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(path, contents))
+            .map_or(Ok(()), fs::create_dir_all) // creates the parent directories, or is `Ok` if `path` has no parent.
+            .and_then(|()| fs::write(path, contents)) // writes only if the directories were created.
             .wrap_err_with(|| format!("failed to write {}", path.display()))
     }
 
     /// Copies `source` to `destination`, making the copy writable by its owner.
     fn copy_writable(source: &Path, destination: &Path) -> io::Result<()> {
+        // copies of read-only files are also read-only.
         let extra_mode = if source.is_dir() {
             fs::create_dir_all(destination)?;
             for entry in fs::read_dir(source)? {
                 let entry = entry?;
                 Self::copy_writable(&entry.path(), &destination.join(entry.file_name()))?;
             }
-            0o700
+            0o700 // owner read, write and execute.
         } else {
+            // `fs::copy` can't open a read-only file an older copy left behind.
             Self::remove(destination)?;
             fs::copy(source, destination)?;
-            0o200
+            0o200 // owner write.
         };
 
         let mut permissions = fs::metadata(destination)?.permissions();
@@ -268,6 +320,7 @@ impl Instance {
 
     /// Whether any Mod Organizer is running under Wine.
     fn mod_organizer_running() -> eyre::Result<bool> {
+        // `pgrep` exits successfully only when something matched.
         let status = Command::new("pgrep")
             .args(["-f", r"Z:.*ModOrganizer\.exe"])
             .stdout(Stdio::null())

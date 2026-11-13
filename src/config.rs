@@ -1,5 +1,5 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::{collections::BTreeMap, fs};
 
 use color_eyre::eyre::{self, Context};
 use etcetera::BaseStrategy;
@@ -42,8 +42,7 @@ impl Config {
             || base.config_dir().join("mo2rs/config.toml"),
             Path::to_path_buf,
         );
-        let text = fs::read_to_string(&path)
-            .wrap_err_with(|| format!("failed to read {}", path.display()))?;
+        let text = fs_err::read_to_string(&path)?;
         toml::Deserializer::parse(&text)
             .and_then(|deserializer| defaults.deserialize(deserializer))
             .wrap_err_with(|| format!("failed to parse {}", path.display()))

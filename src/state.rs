@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{self, Context};
@@ -34,14 +33,14 @@ impl State {
 
     /// Reads the state `sync` left in `dir`, if there is one.
     pub fn load(dir: &Path) -> Option<Self> {
-        let text = fs::read_to_string(dir.join(Self::FILE)).ok()?;
+        let text = fs_err::read_to_string(dir.join(Self::FILE)).ok()?;
         toml::from_str(&text).ok()
     }
 
     /// Writes this state into `dir`.
     pub fn save(&self, dir: &Path) -> eyre::Result<()> {
-        let path = dir.join(Self::FILE);
         let text = toml::to_string(self).wrap_err("failed to serialize the sync state")?;
-        fs::write(&path, text).wrap_err_with(|| format!("failed to write {}", path.display()))
+        fs_err::write(dir.join(Self::FILE), text)?;
+        Ok(())
     }
 }

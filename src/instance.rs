@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::{ffi::OsString, fmt, fs, io, os::unix::process::CommandExt};
+use std::{ffi::OsString, fmt, io};
 
 use color_eyre::eyre::{self, Context, eyre};
+use fs_err::os::unix::fs::symlink;
 use indoc::{indoc, writedoc};
 use serde::Deserialize;
 
@@ -191,7 +192,7 @@ impl Instance {
             version: release.version.clone(),
         };
         Self::seed(&self.dir.join(Self::MOD_ORGANIZER_INI), |path| {
-            fs::write(path, ini.to_string())
+            fs_err::write(path, ini.to_string())
         })?;
 
         // MO2 reads `nxmhandler.ini` from its own directory and from AppData.
@@ -201,7 +202,7 @@ impl Instance {
             .join("drive_c/users/steamuser/AppData/Local/ModOrganizer");
         for dir in [&self.dir, &app_data] {
             Self::seed(&dir.join(Self::NXM_HANDLER_INI), |path| {
-                fs::write(
+                fs_err::write(
                     path,
                     indoc! {"
                         [General]
@@ -219,10 +220,9 @@ impl Instance {
         // games started outside Steam read this to attach to it.
         let marker = game.dir.join("steam_appid.txt");
         let app_id = format!("{}\n", self.app_id);
-        if !fs::read_to_string(&marker).is_ok_and(|text| text == app_id) {
+        if !fs_err::read_to_string(&marker).is_ok_and(|text| text == app_id) {
             tracing::info!("writing {}", marker.display());
-            fs::write(&marker, app_id)
-                .wrap_err_with(|| format!("failed to write {}", marker.display()))?;
+            fs_err::write(&marker, app_id)?;
         }
 
         let protontricks = Protontricks {
@@ -232,8 +232,7 @@ impl Instance {
         protontricks.install(&inputs.tricks)?;
 
         let tweaks = self.dir.join(Self::TWEAKS_REG);
-        fs::write(&tweaks, &inputs.tweaks)
-            .wrap_err_with(|| format!("failed to write {}", tweaks.display()))?;
+        fs_err::write(&tweaks, &inputs.tweaks)?;
         tracing::info!("importing {}", tweaks.display());
         protontricks.import_registry(&tweaks)?;
 
@@ -242,19 +241,17 @@ impl Instance {
 
     /// Deletes everything in this instance that `sync` can recreate.
     pub fn teardown(&self) -> eyre::Result<()> {
-        let entries = match fs::read_dir(&self.dir) {
+        let entries = match fs_err::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => {
-                return Err(error)
-                    .wrap_err_with(|| format!("failed to read {}", self.dir.display()));
+                return Err(error.into());
             }
         };
 
         let mut names = entries
             .map(|entry| entry.map(|entry| entry.file_name())) // each item is an `io::Result<DirEntry>` which we `map`, turning an `Ok` into its name. `Err`s passthrough.
-            .collect::<io::Result<Vec<OsString>>>() // stops at the first `Err`.
-            .wrap_err_with(|| format!("failed to list {}", self.dir.display()))?;
+            .collect::<io::Result<Vec<OsString>>>()?; // stops at the first `Err`.
         names.sort();
 
         let (kept, removable): (Vec<OsString>, Vec<OsString>) = names
@@ -268,14 +265,12 @@ impl Instance {
             tracing::info!("removing {} entries", removable.len());
             for name in &removable {
                 let path = self.dir.join(name);
-                Self::remove(&path)
-                    .wrap_err_with(|| format!("failed to remove {}", path.display()))?;
+                Self::remove(&path)?;
             }
         }
 
         if kept.is_empty() {
-            fs::remove_dir(&self.dir)
-                .wrap_err_with(|| format!("failed to remove {}", self.dir.display()))?;
+            fs_err::remove_dir(&self.dir)?;
             tracing::info!("removed {}", self.dir.display());
         } else {
             let kept: Vec<String> = kept
@@ -295,17 +290,13 @@ impl Instance {
         previous: BTreeSet<PathBuf>,
     ) -> eyre::Result<BTreeSet<PathBuf>> {
         tracing::info!("linking Mod Organizer {}", release.version);
-        fs::create_dir_all(&self.dir)
-            .wrap_err_with(|| format!("failed to create {}", self.dir.display()))?;
+        fs_err::create_dir_all(&self.dir)?;
 
         let mut linked = BTreeSet::new();
-        let entries = fs::read_dir(&release.tree)
-            .wrap_err_with(|| format!("failed to read {}", release.tree.display()))?;
+        let entries = fs_err::read_dir(&release.tree)?;
 
         for entry in entries {
-            let source = entry
-                .wrap_err_with(|| format!("failed to list {}", release.tree.display()))?
-                .path();
+            let source = entry?.path();
             let Some(name) = source.file_name() else {
                 continue;
             };
@@ -317,16 +308,13 @@ impl Instance {
             }
             // a link into a read-only tree can't be written through so the file is copied.
             if Self::COPIED.iter().any(|copied| name == *copied) {
-                Self::copy_writable(&source, &destination)
-                    .wrap_err_with(|| format!("failed to copy {}", source.display()))?;
+                Self::copy_writable(&source, &destination)?;
             } else {
                 linked.insert(PathBuf::from(name));
 
                 // true unless `destination` is already a link to `source`.
-                if !fs::read_link(&destination).is_ok_and(|target| target == source) {
-                    Self::remove(&destination)
-                        .and_then(|()| symlink(&source, &destination))
-                        .wrap_err_with(|| format!("failed to link {}", destination.display()))?;
+                if !fs_err::read_link(&destination).is_ok_and(|target| target == source) {
+                    Self::remove(&destination).and_then(|()| symlink(&source, &destination))?;
                 }
             }
         }
@@ -336,8 +324,7 @@ impl Instance {
             let path = self.dir.join(name);
             if path.is_symlink() {
                 tracing::info!("removing stale {}", name.display());
-                fs::remove_file(&path)
-                    .wrap_err_with(|| format!("failed to remove {}", path.display()))?;
+                fs_err::remove_file(&path)?;
             }
         }
 
@@ -351,16 +338,14 @@ impl Instance {
         previous: &BTreeMap<String, PathBuf>,
     ) -> eyre::Result<()> {
         let dir = prefix.join("drive_c/windows/Fonts");
-        fs::create_dir_all(&dir).wrap_err_with(|| format!("failed to create {}", dir.display()))?;
+        fs_err::create_dir_all(&dir)?;
 
         for (name, file) in fonts {
             let link = dir.join(name);
             // true unless `link` is already a link to `file`
-            if !fs::read_link(&link).is_ok_and(|target| target == *file) {
+            if !fs_err::read_link(&link).is_ok_and(|target| target == *file) {
                 tracing::info!("installing font {name}");
-                Self::remove(&link)
-                    .and_then(|()| symlink(file, &link))
-                    .wrap_err_with(|| format!("failed to link {}", link.display()))?;
+                Self::remove(&link).and_then(|()| symlink(file, &link))?;
             }
         }
 
@@ -369,8 +354,7 @@ impl Instance {
             let link = dir.join(name);
             if link.is_symlink() {
                 tracing::info!("removing stale font {name}");
-                fs::remove_file(&link)
-                    .wrap_err_with(|| format!("failed to remove {}", link.display()))?;
+                fs_err::remove_file(&link)?;
             }
         }
 
@@ -380,19 +364,14 @@ impl Instance {
     /// Copies the profile seeds into every profile in this instance.
     fn seed_profiles(&self) -> eyre::Result<()> {
         let profiles = self.dir.join("profiles");
-        let entries = match fs::read_dir(&profiles) {
+        let entries = match fs_err::read_dir(&profiles) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => {
-                return Err(error)
-                    .wrap_err_with(|| format!("failed to read {}", profiles.display()));
-            }
+            Err(error) => return Err(error.into()),
         };
 
         for entry in entries {
-            let profile = entry
-                .wrap_err_with(|| format!("failed to list {}", profiles.display()))?
-                .path();
+            let profile = entry?.path();
             if !profile.is_dir() {
                 continue;
             }
@@ -406,24 +385,23 @@ impl Instance {
     }
 
     /// Creates `path` with `create` unless something is already there.
-    fn seed(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>) -> eyre::Result<()> {
+    fn seed(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         if path.exists() {
             return Ok(());
         }
 
         tracing::info!("seeding {}", path.display());
         path.parent()
-            .map_or(Ok(()), fs::create_dir_all) // creates the parent directories, or is `Ok` if `path` has no parent.
+            .map_or(Ok(()), fs_err::create_dir_all) // creates the parent directories, or is `Ok` if `path` has no parent.
             .and_then(|()| create(path)) // creates only if the directories were created.
-            .wrap_err_with(|| format!("failed to seed {}", path.display()))
     }
 
     /// Copies `source` to `destination`, making the copy writable by its owner.
     fn copy_writable(source: &Path, destination: &Path) -> io::Result<()> {
         // copies of read-only files are also read-only.
         let extra_mode = if source.is_dir() {
-            fs::create_dir_all(destination)?;
-            for entry in fs::read_dir(source)? {
+            fs_err::create_dir_all(destination)?;
+            for entry in fs_err::read_dir(source)? {
                 let entry = entry?;
                 Self::copy_writable(&entry.path(), &destination.join(entry.file_name()))?;
             }
@@ -431,13 +409,13 @@ impl Instance {
         } else {
             // `fs::copy` can't open a read-only file an older copy left behind.
             Self::remove(destination)?;
-            fs::copy(source, destination)?;
+            fs_err::copy(source, destination)?;
             0o200 // owner write.
         };
 
-        let mut permissions = fs::metadata(destination)?.permissions();
+        let mut permissions = fs_err::metadata(destination)?.permissions();
         permissions.set_mode(permissions.mode() | extra_mode);
-        fs::set_permissions(destination, permissions)
+        fs_err::set_permissions(destination, permissions)
     }
 
     /// Whether any Mod Organizer is running under Wine.
@@ -453,9 +431,9 @@ impl Instance {
 
     /// Removes whatever is at `path`, if anything.
     fn remove(path: &Path) -> io::Result<()> {
-        match fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
-            Ok(_) => fs::remove_file(path),
+        match fs_err::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_dir() => fs_err::remove_dir_all(path),
+            Ok(_) => fs_err::remove_file(path),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
         }

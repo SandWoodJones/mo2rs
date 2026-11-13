@@ -2,6 +2,7 @@ mod config;
 mod game;
 mod instance;
 mod notifications;
+mod protontricks;
 mod release;
 mod state;
 mod steam;

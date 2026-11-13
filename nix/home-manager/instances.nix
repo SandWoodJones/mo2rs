@@ -29,6 +29,12 @@
                 type = lib.types.ints.u32;
                 description = "The game's Steam app id.";
               };
+
+              tricks = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                default = [ ];
+                description = "winetricks verbs this game needs.";
+              };
             };
           }
 

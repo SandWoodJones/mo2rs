@@ -7,7 +7,8 @@ use color_eyre::eyre::{self, Context, eyre};
 use indoc::{indoc, writedoc};
 use serde::Deserialize;
 
-use super::{game::Game, release::Release, state::State, steam::Steam};
+use super::state::{State, StateInputs};
+use super::{game::Game, protontricks::Protontricks, release::Release, steam::Steam};
 
 /// The `ModOrganizer.ini` a new instance starts with.
 struct ModOrganizerIni {
@@ -60,12 +61,26 @@ pub struct Instance {
     pub game_name: String,
     pub dir: PathBuf,
     pub app_id: u32,
+    #[serde(default)]
+    pub tricks: Vec<String>,
 }
 
 impl Instance {
     const MOD_ORGANIZER_EXE: &str = "ModOrganizer.exe";
     const MOD_ORGANIZER_INI: &str = "ModOrganizer.ini";
     const NXM_HANDLER_INI: &str = "nxmhandler.ini";
+    const TWEAKS_REG: &str = ".mo2-tweaks.reg";
+
+    /// winetricks verbs every MO2 prefix gets.
+    const COMMON_TRICKS: [&str; 4] = ["win10", "arial", "fontsmooth=rgb", "vcrun2022"];
+    /// The registry values every MO2 prefix gets, as a `.reg` file.
+    const TWEAKS: &str = indoc! {r#"
+        Windows Registry Editor Version 5.00
+
+        [HKEY_CURRENT_USER\Environment]
+        "QT_QPA_PLATFORM"="windows:fontengine=freetype"
+        "QTWEBENGINE_CHROMIUM_FLAGS"="--no-sandbox --single-process --font-render-hinting=medium --enable-lcd-text"
+    "#};
 
     /// Release entries `sync` seeds instead of linking.
     const SEEDED: [&str; 2] = [Self::MOD_ORGANIZER_INI, Self::NXM_HANDLER_INI];
@@ -115,11 +130,21 @@ impl Instance {
 
     /// Installs this instance from `release` for its Steam game.
     pub fn sync(&self, release: &Release, steam: &Steam, force: bool) -> eyre::Result<()> {
+        let inputs = StateInputs {
+            release_tree: release.tree.clone(),
+            tricks: Self::COMMON_TRICKS
+                .iter()
+                .map(ToString::to_string)
+                .chain(self.tricks.iter().cloned())
+                .collect(),
+            tweaks: Self::TWEAKS.to_string(),
+        };
+
         let previous = State::load(&self.dir);
         if !force
             && previous
                 .as_ref()
-                .is_some_and(|state| state.installed_from(release))
+                .is_some_and(|previous| previous.inputs == inputs)
             && Self::OWNED.iter().all(|name| self.dir.join(name).exists())
         {
             tracing::info!("already in sync");
@@ -172,11 +197,19 @@ impl Instance {
                 .wrap_err_with(|| format!("failed to write {}", marker.display()))?;
         }
 
-        State {
-            release_tree: release.tree.clone(),
-            linked,
-        }
-        .save(&self.dir)
+        let protontricks = Protontricks {
+            app_id: self.app_id,
+        };
+        tracing::info!("installing {}", inputs.tricks.join(" "));
+        protontricks.install(&inputs.tricks)?;
+
+        let tweaks = self.dir.join(Self::TWEAKS_REG);
+        fs::write(&tweaks, &inputs.tweaks)
+            .wrap_err_with(|| format!("failed to write {}", tweaks.display()))?;
+        tracing::info!("importing {}", tweaks.display());
+        protontricks.import_registry(&tweaks)?;
+
+        State { inputs, linked }.save(&self.dir)
     }
 
     /// Deletes everything in this instance that `sync` can recreate.

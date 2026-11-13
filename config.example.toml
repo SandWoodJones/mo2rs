@@ -19,3 +19,5 @@ game_name = "Skyrim Special Edition"
 dir = "/home/user/games/mo2/skyrim_se"
 # The game's Steam app id.
 app_id = 489830
+# winetricks verbs this game needs. Defaults to none.
+tricks = ["xaudio2_7=native", "xact", "d3dcompiler_43", "d3dcompiler_47"]

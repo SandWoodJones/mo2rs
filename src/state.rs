@@ -4,13 +4,22 @@ use std::{collections::BTreeSet, fs};
 use color_eyre::eyre::{self, Context};
 use serde::{Deserialize, Serialize};
 
-use super::release::Release;
+/// The release, tricks and tweaks `mo2 sync` installs into an instance.
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateInputs {
+    pub release_tree: PathBuf,
+    /// Every winetricks verb installed in the prefix, in order.
+    pub tricks: Vec<String>,
+    /// The `.reg` text imported into the prefix
+    pub tweaks: String,
+}
 
 /// The `.mo2-state.toml` stamp `mo2 sync` leaves in each instance it installs.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
-    pub release_tree: PathBuf,
+    pub inputs: StateInputs,
     /// Release entries `sync` linked, so it can remove the ones a later release drops.
     pub linked: BTreeSet<PathBuf>,
 }
@@ -29,10 +38,5 @@ impl State {
         let path = dir.join(Self::FILE);
         let text = toml::to_string(self).wrap_err("failed to serialize the sync state")?;
         fs::write(&path, text).wrap_err_with(|| format!("failed to write {}", path.display()))
-    }
-
-    /// Whether this state was installed from `release`
-    pub fn installed_from(&self, release: &Release) -> bool {
-        self.release_tree == release.tree
     }
 }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use color_eyre::eyre::{self, Context, OptionExt};
 use steamlocate::SteamDir;
 
-use super::steam::Steam;
+use super::Steam;
 
 /// A Steam game's install directory and its Proton prefix.
 pub struct Game {
@@ -27,5 +27,15 @@ impl Game {
                 .path()
                 .join(format!("steamapps/compatdata/{app_id}/pfx")),
         })
+    }
+
+    /// The prefix's `C:` drive.
+    pub fn drive_c(&self) -> PathBuf {
+        self.prefix.join("drive_c")
+    }
+
+    /// The prefix's `%LOCALAPPDATA%`.
+    pub fn local_app_data(&self) -> PathBuf {
+        self.drive_c().join("users/steamuser/AppData/Local")
     }
 }

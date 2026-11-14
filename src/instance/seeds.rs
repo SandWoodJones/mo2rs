@@ -1,7 +1,9 @@
 use std::path::{self, Path, PathBuf};
-use std::{borrow::Borrow, collections::BTreeMap};
+use std::{borrow::Borrow, collections::BTreeMap, io};
 
 use serde::Deserialize;
+
+use crate::{files::PathExt, steam::game::Game};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SeedPathError {
@@ -56,6 +58,38 @@ pub struct Seeds {
     /// Keyed by the path inside each profile.
     #[serde(default)]
     pub profile: BTreeMap<SeedPath, PathBuf>,
+}
+
+impl Seeds {
+    /// Each prefix seed's file, keyed by its path under `drive_c`.
+    pub fn prefix_files(&self) -> BTreeMap<PathBuf, PathBuf> {
+        self.prefix
+            .iter()
+            .map(|(path, file)| (path.as_ref().to_path_buf(), file.clone()))
+            .collect()
+    }
+
+    /// Copies the prefix seeds into `game`'s prefix.
+    pub fn copy_into_prefix(&self, game: &Game) -> io::Result<()> {
+        Self::copy_into(&self.prefix, &game.drive_c())
+    }
+
+    /// Copies the profile seeds into every profile of the instance in `dir`.
+    pub fn copy_into_profiles(&self, dir: &Path) -> io::Result<()> {
+        for profile in dir.join("profiles").entries()? {
+            if profile.is_dir() {
+                Self::copy_into(&self.profile, &profile)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn copy_into(seeds: &BTreeMap<SeedPath, PathBuf>, dir: &Path) -> io::Result<()> {
+        for (path, file) in seeds {
+            dir.join(path).seed_with(|path| file.copy_writable(path))?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

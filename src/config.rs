@@ -5,7 +5,8 @@ use color_eyre::eyre::{self, Context};
 use etcetera::BaseStrategy;
 use serde::{Deserialize, Deserializer, de::DeserializeSeed};
 
-use super::{instance::Instance, prefix::Prefix, release::Release, steam::Steam};
+use super::instance::{Instance, prefix::Prefix, release::Release};
+use super::steam::Steam;
 
 /// `config.toml` as written before unseriazable defaults.
 #[derive(Deserialize)]

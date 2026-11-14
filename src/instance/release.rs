@@ -1,0 +1,61 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::files::{PathExt, links::Links};
+
+/// The Mod Organizer build every instance is installed from.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    pub version: String,
+    pub tree: PathBuf,
+}
+
+impl Release {
+    pub const MOD_ORGANIZER_EXE: &str = "ModOrganizer.exe";
+    pub const MOD_ORGANIZER_INI: &str = "ModOrganizer.ini";
+    pub const NXM_HANDLER_INI: &str = "nxmhandler.ini";
+
+    /// Entries `sync` seeds instead of linking.
+    const SEEDED: [&str; 2] = [Self::MOD_ORGANIZER_INI, Self::NXM_HANDLER_INI];
+    /// Entries `install` copies as they're written to.
+    const COPIED: [&str; 3] = ["plugins", Self::MOD_ORGANIZER_EXE, "nxmhandler.exe"];
+
+    /// Links this release into `dir`, copying what Mod Organizer writes to, and returns the names it linked.
+    pub fn link_release(
+        &self,
+        dir: &Path,
+        previous: BTreeSet<PathBuf>,
+    ) -> io::Result<BTreeSet<PathBuf>> {
+        tracing::info!("linking Mod Organizer {}", self.version);
+        fs_err::create_dir_all(dir)?;
+
+        let mut targets = BTreeMap::new();
+        for entry in fs_err::read_dir(&self.tree)? {
+            let source = entry?.path();
+            let Some(name) = source.file_name() else {
+                continue;
+            };
+
+            // `sync` seeds these itself after linking.
+            if Self::SEEDED.iter().any(|seeded| name == *seeded) {
+                continue;
+            }
+            // a link into a read-only tree can't be written through so the file is copied.
+            if Self::COPIED.iter().any(|copied| name == *copied) {
+                source.copy_writable(&dir.join(name))?;
+            } else {
+                targets.insert(PathBuf::from(name), source);
+            }
+        }
+
+        let links = Links {
+            dir: dir.to_path_buf(),
+        };
+        links.update(&targets, previous)?;
+        Ok(targets.into_keys().collect())
+    }
+}

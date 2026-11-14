@@ -1,9 +1,22 @@
 use std::collections::{BTreeMap, btree_map};
-use std::{ffi::OsStr, fmt, path::PathBuf};
+use std::{ffi::OsStr, fmt, io, path::PathBuf};
 
-use color_eyre::eyre::{self, OptionExt};
 use indoc::writedoc;
 use serde::Deserialize;
+
+use crate::{files::links::Links, steam::game::Game};
+
+#[derive(Debug, thiserror::Error)]
+pub enum FontNameError {
+    #[error("{} has no UTF-8 file name", .0.display())]
+    NotUtf8(PathBuf),
+    #[error("{} and {} would both be installed as {name}", .first.display(), .second.display())]
+    Shared {
+        name: String,
+        first: PathBuf,
+        second: PathBuf,
+    },
+}
 
 /// A font file installed into the prefix, and the Windows families it stands in for.
 #[derive(Deserialize)]
@@ -31,26 +44,49 @@ pub struct Prefix {
     pub fonts: BTreeMap<String, Font>,
 }
 
-impl TryFrom<PrefixFile> for Prefix {
-    type Error = eyre::Report;
+impl Prefix {
+    /// Each font's file, keyed by the name it's installed under.
+    pub fn font_files(&self) -> BTreeMap<String, PathBuf> {
+        self.fonts
+            .iter()
+            .map(|(name, font)| (name.clone(), font.file.clone()))
+            .collect()
+    }
 
-    fn try_from(file: PrefixFile) -> eyre::Result<Self> {
+    /// Links the fonts into `game`'s prefix, and removes the links of fonts only in `previous`.
+    pub fn install_fonts(
+        &self,
+        game: &Game,
+        previous: impl IntoIterator<Item = String>,
+    ) -> io::Result<()> {
+        let links = Links {
+            dir: game.drive_c().join("windows/Fonts"),
+        };
+        links.update(&self.font_files(), previous)
+    }
+}
+
+impl TryFrom<PrefixFile> for Prefix {
+    type Error = FontNameError;
+
+    fn try_from(file: PrefixFile) -> Result<Self, Self::Error> {
         let mut fonts: BTreeMap<String, Font> = BTreeMap::new();
         for font in file.fonts {
             let name = font
                 .file
                 .file_name()
                 .and_then(OsStr::to_str)
-                .ok_or_eyre(format!("{} has no UTF-8 file name", font.file.display()))?
+                .ok_or_else(|| FontNameError::NotUtf8(font.file.clone()))?
                 .to_owned();
 
             match fonts.entry(name) {
-                btree_map::Entry::Occupied(entry) => eyre::bail!(
-                    "{} and {} would both be installed as {}",
-                    entry.get().file.display(),
-                    font.file.display(),
-                    entry.key()
-                ),
+                btree_map::Entry::Occupied(entry) => {
+                    return Err(FontNameError::Shared {
+                        name: entry.key().clone(),
+                        first: entry.get().file.clone(),
+                        second: font.file,
+                    });
+                }
                 btree_map::Entry::Vacant(entry) => entry.insert(font),
             };
         }
@@ -99,7 +135,7 @@ mod tests {
 
     #[test]
     fn fonts_sharing_a_file_name_are_rejected() {
-        let error = toml::from_str::<Prefix>(
+        let file: PrefixFile = toml::from_str(
             r#"
             [[fonts]]
             file = "/usr/share/fonts/TTF/DejaVuSans.ttf"
@@ -110,14 +146,12 @@ mod tests {
             family = "DejaVu Sans Patched"  
             "#,
         )
-        .err()
         .unwrap();
 
-        assert!(
-            error
-                .message()
-                .contains("would both be installed as DejaVuSans.ttf")
-        );
+        assert!(matches!(
+            Prefix::try_from(file),
+            Err(FontNameError::Shared { .. })
+        ));
     }
 
     #[test]

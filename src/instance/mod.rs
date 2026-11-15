@@ -1,20 +1,22 @@
 mod ini;
+pub mod plugin;
 pub mod prefix;
 pub mod release;
 mod seeds;
 mod state;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
-use std::{os::unix::process::CommandExt, path::PathBuf};
+use std::{iter, os::unix::process::CommandExt, path::PathBuf};
 
 use color_eyre::eyre::{self, Context, eyre};
-use indoc::indoc;
 use serde::Deserialize;
 
 use crate::files::PathExt;
 use crate::steam::{Steam, game::Game, protontricks::Protontricks};
 
 use ini::Ini;
+use plugin::Plugin;
 use prefix::Prefix;
 use release::Release;
 use seeds::Seeds;
@@ -30,6 +32,8 @@ pub struct Instance {
     pub app_id: u32,
     #[serde(default)]
     pub tricks: Vec<String>,
+    #[serde(default)]
+    pub plugins: Vec<String>,
     #[serde(default)]
     pub seeds: Seeds,
 }
@@ -87,11 +91,22 @@ impl Instance {
         &self,
         release: &Release,
         prefix: &Prefix,
+        plugins: &BTreeMap<String, Plugin>,
         steam: &Steam,
         force: bool,
     ) -> eyre::Result<()> {
+        // the instance's own seeds, then each listed plugin's.
+        let seeds: Vec<&Seeds> = iter::once(&self.seeds)
+            .chain(self.plugins.iter().map(|name| &plugins[name].seeds)) // `Config` rejects names `plugins` doesn't define so indexing it can't panic.
+            .collect();
+
         let inputs = StateInputs {
             release_tree: release.tree.clone(),
+            plugins: self
+                .plugins
+                .iter()
+                .map(|name| (name.clone(), plugins[name].tree.clone()))
+                .collect(),
             tricks: Self::COMMON_TRICKS
                 .iter()
                 .map(ToString::to_string)
@@ -99,11 +114,16 @@ impl Instance {
                 .collect(),
             fonts: prefix.font_files(),
             tweaks: prefix.to_string(),
-            prefix_seeds: self.seeds.prefix_files(),
+            prefix_seeds: seeds
+                .iter()
+                .flat_map(|seeds| seeds.prefix_files())
+                .collect(),
         };
 
         // MO2 creates profiles after the first sync so they're seeded even when in sync.
-        self.seeds.copy_into_profiles(&self.dir)?;
+        for seeds in &seeds {
+            seeds.copy_into_profiles(&self.dir)?;
+        }
 
         let previous = State::load(&self.dir);
         if !force
@@ -125,10 +145,22 @@ impl Instance {
         }
         tracing::info!("game at {}", game.dir.display());
 
-        let (previous_linked, previous_fonts) = previous
-            .map(|state| (state.linked, state.inputs.fonts))
-            .unwrap_or_default(); // both empty without a stamp.
+        let (previous_linked, previous_fonts, previous_plugins) = previous
+            .map(|state| (state.linked, state.inputs.fonts, state.plugins))
+            .unwrap_or_default(); // all empty without a stamp.
+
+        let plugins_dir = self.dir.join("plugins");
+        let mut copied = BTreeSet::new();
+        for name in &self.plugins {
+            copied.extend(plugins[name].entries()?);
+        }
+
+        Plugin::remove_stale(&plugins_dir, previous_plugins, &copied)?; // runs before `link_release`, so a release entry that a dropped plugin had replaced is copied back.
         let linked = release.link_release(&self.dir, previous_linked)?;
+        for name in &self.plugins {
+            tracing::info!("installing plugin {name}");
+            plugins[name].copy_into(&plugins_dir)?;
+        }
         prefix.install_fonts(&game, previous_fonts.into_keys())?;
 
         // `seed_with` never overwrites, so MO2's own edits to its ini survive syncs.
@@ -141,30 +173,14 @@ impl Instance {
             .join(Release::MOD_ORGANIZER_INI)
             .seed_with(|path| fs_err::write(path, ini.to_string()))?;
 
-        // MO2 reads `nxmhandler.ini` from its own directory and from AppData.
-        // `noregister` keeps it from claiming `nxm://` links, which `mo2 nxm` handles.
         let app_data = game.local_app_data().join("ModOrganizer");
-        for dir in [&self.dir, &app_data] {
-            dir.join(Release::NXM_HANDLER_INI).seed_with(|path| {
-                fs_err::write(
-                    path,
-                    indoc! {"
-                        [General]
-                        noregister=true
-                    "},
-                )
-            })?;
+        Release::seed_nxm_handler_ini([&self.dir, &app_data])?;
+
+        for seed in &seeds {
+            seed.copy_into_prefix(&game)?;
         }
 
-        self.seeds.copy_into_prefix(&game)?;
-
-        // games started outside Steam read this to attach to it.
-        let marker = game.dir.join("steam_appid.txt");
-        let app_id = format!("{}\n", self.app_id);
-        if !fs_err::read_to_string(&marker).is_ok_and(|text| text == app_id) {
-            tracing::info!("writing {}", marker.display());
-            fs_err::write(&marker, app_id)?;
-        }
+        game.write_app_id(self.app_id)?;
 
         let protontricks = Protontricks {
             app_id: self.app_id,
@@ -177,7 +193,12 @@ impl Instance {
         tracing::info!("importing {}", tweaks.display());
         protontricks.import_registry(&tweaks)?;
 
-        State { inputs, linked }.save(&self.dir)
+        State {
+            inputs,
+            linked,
+            plugins: copied,
+        }
+        .save(&self.dir)
     }
 
     /// Deletes everything in this instance that `sync` can recreate.

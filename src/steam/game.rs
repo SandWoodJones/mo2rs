@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 use color_eyre::eyre::{self, Context, OptionExt};
 use steamlocate::SteamDir;
@@ -27,6 +27,19 @@ impl Game {
                 .path()
                 .join(format!("steamapps/compatdata/{app_id}/pfx")),
         })
+    }
+
+    /// Writes `app_id` into the game directory's `steam_appid.txt`, unless it already has it.
+    /// Games started outside Steam, read this file to attach to Steam.
+    pub fn write_app_id(&self, app_id: u32) -> io::Result<()> {
+        let marker = self.dir.join("steam_appid.txt");
+        let app_id = format!("{app_id}\n");
+        if !fs_err::read_to_string(&marker).is_ok_and(|text| text == app_id) {
+            tracing::info!("writing {}", marker.display());
+            fs_err::write(&marker, app_id)?;
+        }
+
+        Ok(())
     }
 
     /// The prefix's `C:` drive.

@@ -17,6 +17,15 @@ family = "DejaVu Sans"
 # Font families Wine should resolve to this one. Defaults to none.
 replaces = ["Segoe UI", "MS Shell Dlg", "MS Shell Dlg 2"]
 
+# A Mod Organizer plugin installed into the instances that list it, keyed by name. Defaults to none.
+[plugins.notes]
+# The plugin's files, copied into each instance's plugins directory.
+tree = "/home/user/mo2-plugins/notes"
+
+# Files copied for every Mod Organizer profile in each instance that lists this plugin when nothing is at their path yet, keyed by that path in the profile. Defaults to none.
+[plugins.notes.seeds.profile]
+"notes_style.css" = "/home/user/mo2-seeds/notes_style.css"
+
 # One table per instance, keyed by the game's Nexus domain.
 [instances.skyrimspecialedition]
 # Whether `mo2 sync` installs this instance.
@@ -30,6 +39,8 @@ dir = "/home/user/games/mo2/skyrim_se"
 app_id = 489830
 # winetricks verbs installed into this game's Proton prefix. Defaults to none.
 tricks = ["xaudio2_7=native", "xact", "d3dcompiler_43", "d3dcompiler_47"]
+# Names of the plugins installed into this instance. Defaults to none.
+plugins = ["notes"]
 
 # Files copied into this game's Proton prefix when nothing is at their path yet, keyed by that path under drive_c. Defaults to none.
 [instances.skyrimspecialedition.seeds.prefix]

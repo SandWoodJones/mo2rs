@@ -3,10 +3,24 @@ use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{self, Context};
 use etcetera::BaseStrategy;
-use serde::{Deserialize, Deserializer, de::DeserializeSeed};
+use serde::de::{self, DeserializeSeed};
+use serde::{Deserialize, Deserializer};
 
-use super::instance::{Instance, prefix::Prefix, release::Release};
+use super::instance::{Instance, plugin::Plugin, prefix::Prefix, release::Release};
 use super::steam::Steam;
+
+#[derive(Debug, thiserror::Error)]
+enum ConfigError {
+    #[error("instance {slug} lists plugin {name}, which [plugins] doesn't define")]
+    UndefinedPlugin { slug: String, name: String },
+    #[error("instance {slug} seeds {} from both {first} and {second}", .path.display())]
+    SharedSeed {
+        slug: String,
+        path: PathBuf,
+        first: String,
+        second: String,
+    },
+}
 
 /// `config.toml` as written before unseriazable defaults.
 #[derive(Deserialize)]
@@ -17,7 +31,51 @@ struct ConfigFile {
     prefix: Prefix,
     steam: Option<Steam>,
     #[serde(default)]
+    plugins: BTreeMap<String, Plugin>,
+    #[serde(default)]
     instances: BTreeMap<String, Instance>,
+}
+
+impl ConfigFile {
+    /// Checks each instance against the plugins it lists.
+    fn check(&self) -> Result<(), ConfigError> {
+        for (slug, instance) in &self.instances {
+            let mut sources = vec![(String::from("the instance"), &instance.seeds)];
+            for name in &instance.plugins {
+                let Some(plugin) = self.plugins.get(name) else {
+                    return Err(ConfigError::UndefinedPlugin {
+                        slug: slug.clone(),
+                        name: name.clone(),
+                    });
+                };
+                sources.push((format!("plugin {name}"), &plugin.seeds));
+            }
+
+            // prefix and profile seeds are copied into different directories, so each gets its own map mapping a seed path to the source that seeds it.
+            let mut prefix = BTreeMap::new();
+            let mut profile = BTreeMap::new();
+            for (source, seeds) in &sources {
+                // checks this source's prefix seeds against `prefix`, then its profile seeds against `profile`.
+                for (owners, paths) in
+                    [(&mut prefix, &seeds.prefix), (&mut profile, &seeds.profile)]
+                {
+                    for path in paths.keys() {
+                        // `insert` returns the source already mapped to `path`, if there is one.
+                        if let Some(first) = owners.insert(path, source) {
+                            return Err(ConfigError::SharedSeed {
+                                slug: slug.clone(),
+                                path: path.as_ref().to_path_buf(),
+                                first: first.clone(),
+                                second: source.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
 }
 
 /// Everything `mo2` is configured with, as read from `config.toml`.
@@ -25,6 +83,8 @@ pub struct Config {
     pub release: Release,
     pub steam: Steam,
     pub prefix: Prefix,
+    /// Keyed by the name instances list them under.
+    pub plugins: BTreeMap<String, Plugin>,
     /// Keyed by slug.
     pub instances: BTreeMap<String, Instance>,
 }
@@ -59,11 +119,13 @@ impl<'de> DeserializeSeed<'de> for ConfigDefaults {
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
         let file = ConfigFile::deserialize(deserializer)?;
+        file.check().map_err(de::Error::custom)?;
 
         Ok(Config {
             release: file.release,
             steam: file.steam.unwrap_or_else(|| Steam::in_home(&self.home)),
             prefix: file.prefix,
+            plugins: file.plugins,
             instances: file.instances,
         })
     }
@@ -84,6 +146,10 @@ mod tests {
             .unwrap()
     }
 
+    fn check(text: &str) -> Result<(), ConfigError> {
+        toml::from_str::<ConfigFile>(text).unwrap().check()
+    }
+
     #[test]
     fn example_config_parses() {
         let config = parse(include_str!("../config.example.toml"), "/home/nobody");
@@ -99,11 +165,19 @@ mod tests {
             ["Segoe UI", "MS Shell Dlg", "MS Shell Dlg 2"]
         );
 
+        let notes = &config.plugins["notes"];
+        assert_eq!(notes.tree, Path::new("/home/user/mo2-plugins/notes"));
+        assert_eq!(
+            notes.seeds.profile[Path::new("notes_style.css")],
+            Path::new("/home/user/mo2-seeds/notes_style.css")
+        );
+
         let skyrim = &config.instances["skyrimspecialedition"];
         assert!(skyrim.enable);
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id, 489_830);
+        assert_eq!(skyrim.plugins, ["notes"]);
         assert_eq!(
             skyrim.seeds.prefix[Path::new("users/steamuser/AppData/Local/LOOT/settings.toml")],
             Path::new("/home/user/mo2-seeds/loot-settings.toml")
@@ -126,5 +200,54 @@ mod tests {
         );
 
         assert_eq!(config.steam.dir, Path::new("/home/user/.steam"));
+    }
+
+    #[test]
+    fn an_instance_listing_an_undefined_plugin_is_rejected() {
+        let result = check(
+            r#"
+            [release]
+            version = "2.5.2"
+            tree = "/opt/modorganizer2/2.5.2"
+
+            [instances.skyrimspecialedition]
+            enable = true
+            game_name = "Skyrim Special Edition"
+            dir = "/home/user/games/mo2/skyrim_se"
+            app_id = 489830
+            plugins = ["notes"]
+            "#,
+        );
+
+        assert!(matches!(result, Err(ConfigError::UndefinedPlugin { .. })));
+    }
+
+    #[test]
+    fn a_plugin_sharing_a_seed_path_with_its_instance_is_rejected() {
+        let result = check(
+            r#"
+            [release]
+            version = "2.5.2"
+            tree = "/opt/modorganizer2/2.5.2"
+
+            [plugins.notes]
+            tree = "/home/user/mo2-plugins/notes"
+
+            [plugins.notes.seeds.profile]
+            "notes_style.css" = "/home/user/mo2-seeds/notes_style.css"
+
+            [instances.skyrimspecialedition]
+            enable = true
+            game_name = "Skyrim Special Edition"
+            dir = "/home/user/games/mo2/skyrim_se"
+            app_id = 489830
+            plugins = ["notes"]
+
+            [instances.skyrimspecialedition.seeds.profile]
+            "notes_style.css" = "/home/user/mo2-seeds/my_notes_style.css"
+            "#,
+        );
+
+        assert!(matches!(result, Err(ConfigError::SharedSeed { .. })));
     }
 }

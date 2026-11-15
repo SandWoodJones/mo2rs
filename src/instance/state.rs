@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct StateInputs {
     pub release_tree: PathBuf,
+    // The tree of each plugin the instance lists, keyed by the plugin's name.
+    pub plugins: BTreeMap<String, PathBuf>,
     /// Every winetricks verb installed in the prefix, in order.
     pub tricks: Vec<String>,
     /// Each font's file, keyed by the name it's linked under in the prefix.
@@ -26,6 +28,8 @@ pub struct State {
     pub inputs: StateInputs,
     /// Release entries `sync` linked, so it can remove the ones a later release drops.
     pub linked: BTreeSet<PathBuf>,
+    /// Names `sync` copied into the instance's `plugins` directory, so it can remove the ones a later sync drops.
+    pub plugins: BTreeSet<PathBuf>,
 }
 
 impl State {

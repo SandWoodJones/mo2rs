@@ -36,6 +36,12 @@
                 description = "winetricks verbs installed into this game's Proton prefix.";
               };
 
+              plugins = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                default = [ ];
+                description = "Names of the plugins installed into this instance.";
+              };
+
               seeds = {
                 prefix = lib.mkOption {
                   type = lib.types.attrsOf lib.types.path;

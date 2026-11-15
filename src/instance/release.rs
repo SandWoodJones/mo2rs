@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use indoc::indoc;
 use serde::Deserialize;
 
 use crate::files::{PathExt, links::Links};
@@ -23,6 +24,27 @@ impl Release {
     const SEEDED: [&str; 2] = [Self::MOD_ORGANIZER_INI, Self::NXM_HANDLER_INI];
     /// Entries `install` copies as they're written to.
     const COPIED: [&str; 3] = ["plugins", Self::MOD_ORGANIZER_EXE, "nxmhandler.exe"];
+
+    /// Seeds `nxmhandler.ini` into each of `dirs` unless one is already there.
+    /// MO2 reads this file from its own directory and from `AppData`.
+    pub fn seed_nxm_handler_ini(
+        dirs: impl IntoIterator<Item = impl AsRef<Path>>,
+    ) -> io::Result<()> {
+        for dir in dirs {
+            // `noregister` keeps MO2 from claiming `nxm://` links, which `mo2 nxm` handles.
+            dir.as_ref().join(Self::NXM_HANDLER_INI).seed_with(|path| {
+                fs_err::write(
+                    path,
+                    indoc! {"
+                        [General]
+                        noregister=true
+                    "},
+                )
+            })?;
+        }
+
+        Ok(())
+    }
 
     /// Links this release into `dir`, copying what Mod Organizer writes to, and returns the names it linked.
     pub fn link_release(

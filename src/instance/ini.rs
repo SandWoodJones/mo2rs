@@ -3,18 +3,18 @@ use std::{fmt, path::PathBuf};
 use indoc::writedoc;
 
 /// The `ModOrganizer.ini` a new instance starts with.
-pub struct Ini {
+pub struct ModOrganizerIni {
     pub game_name: String,
     pub game_dir: PathBuf,
     pub version: String,
 }
 
-impl Ini {
+impl ModOrganizerIni {
     /// Qt's `QMessageBox::No`, stored so Mod Organizer doesn't offer to start Steam.
     const STEAM_QUERY_CONTINUE: u32 = 65536;
 }
 
-impl fmt::Display for Ini {
+impl fmt::Display for ModOrganizerIni {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let game_path = self.game_dir.display().to_string().replace('/', r"\\");
 
@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn ini_writes_the_game_path_as_a_windows_path_with_doubled_backslashes() {
-        let ini = Ini {
+        let ini = ModOrganizerIni {
             game_name: "Skyrim Special Edition".to_string(),
             game_dir: PathBuf::from(
                 "/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition",

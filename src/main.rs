@@ -70,6 +70,7 @@ impl Cli {
                             &config.release,
                             &config.prefix,
                             &config.plugins,
+                            &config.executables,
                             &config.steam,
                             force,
                         )

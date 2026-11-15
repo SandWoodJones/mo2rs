@@ -26,6 +26,27 @@ tree = "/home/user/mo2-plugins/notes"
 [plugins.notes.seeds.profile]
 "notes_style.css" = "/home/user/mo2-seeds/notes_style.css"
 
+# A program added to Mod Organizer's run menu in the instances that list it, keyed by its title. Defaults to none.
+# `{game}`, `{instance}` and `{game_name}` in its paths and arguments are expanded to the game's directory, the instance's directory and the instance's `game_name` respectively.
+[executables.LOOT]
+# The program started from the run menu.
+binary = "/opt/loot/LOOT.exe"
+# Arguments passed to the program. Defaults to none.
+arguments = ["--game={game_name}", "--game-path={game}"]
+# Whether the program is pinned to Mod Organizer's toolbar. Defaults to false.
+toolbar = true
+
+[executables.SKSE]
+binary = "{game}/skse64_loader.exe"
+# The directory the program is started in. Defaults to `binary`'s parent directory.
+working_directory = "{game}"
+# Whether the run menu shows the program's own icon rather than Mod Organizer's. Defaults to true.
+own_icon = true
+# Whether the program is hidden from the run menu. Defaults to false.
+hide = false
+# The Steam app id passed to the program as `SteamAppId`. Defaults to none.
+steam_app_id = 489830
+
 # One table per instance, keyed by the game's Nexus domain.
 [instances.skyrimspecialedition]
 # Whether `mo2 sync` installs this instance.
@@ -41,6 +62,8 @@ app_id = 489830
 tricks = ["xaudio2_7=native", "xact", "d3dcompiler_43", "d3dcompiler_47"]
 # Names of the plugins installed into this instance. Defaults to none.
 plugins = ["notes"]
+# Titles of the executables added to this instance's run menu. Defaults to none.
+executables = ["LOOT", "SKSE"]
 
 # Files copied into this game's Proton prefix when nothing is at their path yet, keyed by that path under drive_c. Defaults to none.
 [instances.skyrimspecialedition.seeds.prefix]

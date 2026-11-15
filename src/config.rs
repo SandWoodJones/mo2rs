@@ -6,13 +6,17 @@ use etcetera::BaseStrategy;
 use serde::de::{self, DeserializeSeed};
 use serde::{Deserialize, Deserializer};
 
-use super::instance::{Instance, plugin::Plugin, prefix::Prefix, release::Release};
+use super::instance::{
+    Instance, executable::Executable, plugin::Plugin, prefix::Prefix, release::Release,
+};
 use super::steam::Steam;
 
 #[derive(Debug, thiserror::Error)]
 enum ConfigError {
     #[error("instance {slug} lists plugin {name}, which [plugins] doesn't define")]
     UndefinedPlugin { slug: String, name: String },
+    #[error("instance {slug} lists executable {title}, which [executables] doesn't define")]
+    UndefinedExecutable { slug: String, title: String },
     #[error("instance {slug} seeds {} from both {first} and {second}", .path.display())]
     SharedSeed {
         slug: String,
@@ -33,14 +37,17 @@ struct ConfigFile {
     #[serde(default)]
     plugins: BTreeMap<String, Plugin>,
     #[serde(default)]
+    executables: BTreeMap<String, Executable>,
+    #[serde(default)]
     instances: BTreeMap<String, Instance>,
 }
 
 impl ConfigFile {
-    /// Checks each instance against the plugins it lists.
+    /// Checks each instance against the catalog entries it lists.
     fn check(&self) -> Result<(), ConfigError> {
         for (slug, instance) in &self.instances {
             let mut sources = vec![(String::from("the instance"), &instance.seeds)];
+
             for name in &instance.plugins {
                 let Some(plugin) = self.plugins.get(name) else {
                     return Err(ConfigError::UndefinedPlugin {
@@ -49,6 +56,14 @@ impl ConfigFile {
                     });
                 };
                 sources.push((format!("plugin {name}"), &plugin.seeds));
+            }
+            for title in &instance.executables {
+                if !self.executables.contains_key(title) {
+                    return Err(ConfigError::UndefinedExecutable {
+                        slug: slug.clone(),
+                        title: title.clone(),
+                    });
+                }
             }
 
             // prefix and profile seeds are copied into different directories, so each gets its own map mapping a seed path to the source that seeds it.
@@ -83,8 +98,10 @@ pub struct Config {
     pub release: Release,
     pub steam: Steam,
     pub prefix: Prefix,
-    /// Keyed by the name instances list them under.
+    /// Keyed by name.
     pub plugins: BTreeMap<String, Plugin>,
+    /// Keyed by title.
+    pub executables: BTreeMap<String, Executable>,
     /// Keyed by slug.
     pub instances: BTreeMap<String, Instance>,
 }
@@ -126,6 +143,7 @@ impl<'de> DeserializeSeed<'de> for ConfigDefaults {
             steam: file.steam.unwrap_or_else(|| Steam::in_home(&self.home)),
             prefix: file.prefix,
             plugins: file.plugins,
+            executables: file.executables,
             instances: file.instances,
         })
     }
@@ -172,12 +190,20 @@ mod tests {
             Path::new("/home/user/mo2-seeds/notes_style.css")
         );
 
+        let loot = &config.executables["LOOT"];
+        assert_eq!(loot.arguments, ["--game={game_name}", "--game-path={game}"]);
+        assert!(loot.toolbar);
+        assert!(loot.own_icon);
+        assert_eq!(loot.working_directory, None);
+        assert_eq!(config.executables["SKSE"].steam_app_id, Some(489_830));
+
         let skyrim = &config.instances["skyrimspecialedition"];
         assert!(skyrim.enable);
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id, 489_830);
         assert_eq!(skyrim.plugins, ["notes"]);
+        assert_eq!(skyrim.executables, ["LOOT", "SKSE"]);
         assert_eq!(
             skyrim.seeds.prefix[Path::new("users/steamuser/AppData/Local/LOOT/settings.toml")],
             Path::new("/home/user/mo2-seeds/loot-settings.toml")
@@ -220,6 +246,29 @@ mod tests {
         );
 
         assert!(matches!(result, Err(ConfigError::UndefinedPlugin { .. })));
+    }
+
+    #[test]
+    fn an_instance_listing_an_undefined_executable_is_rejected() {
+        let result = check(
+            r#"
+            [release]
+            version = "2.5.2"
+            tree = "/opt/modorganizer2/2.5.2"
+
+            [instances.skyrimspecialedition]
+            enable = true
+            game_name = "Skyrim Special Edition"
+            dir = "/home/user/games/mo2/skyrim_se"
+            app_id = 489830
+            executables = ["LOOT"]
+            "#,
+        );
+
+        assert!(matches!(
+            result,
+            Err(ConfigError::UndefinedExecutable { .. })
+        ));
     }
 
     #[test]

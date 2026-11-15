@@ -5,6 +5,7 @@
     ./steam.nix
     ./prefix.nix
     ./plugins.nix
+    ./executables.nix
     ./instances.nix
   ];
 }

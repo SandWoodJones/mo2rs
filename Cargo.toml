@@ -14,7 +14,9 @@ etcetera = "0.11.0"
 fs-err = "3.3.2"
 indoc = "2.0.8"
 notify-rust = "4.19.0"
+rust-ini = "0.21.3"
 serde = { version = "1.0.229", features = ["derive"] }
+serde-inline-default = "1.0.3"
 steamlocate = "2.1.1"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

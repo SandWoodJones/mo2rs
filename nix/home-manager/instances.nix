@@ -42,6 +42,12 @@
                 description = "Names of the plugins installed into this instance.";
               };
 
+              executables = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                default = [ ];
+                description = "Titles of the executables added to this instance's run menu.";
+              };
+
               seeds = {
                 prefix = lib.mkOption {
                   type = lib.types.attrsOf lib.types.path;

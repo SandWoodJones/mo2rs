@@ -19,7 +19,8 @@ in
   };
 
   config = lib.mkIf config.programs.modorganizer2.enable {
-    xdg.configFile."mo2rs/config.toml".source =
-      toml.generate "mo2rs-config.toml" config.programs.modorganizer2.settings;
+    xdg.configFile."mo2rs/config.toml".source = toml.generate "mo2rs-config.toml" (
+      lib.filterAttrsRecursive (_: value: value != null) config.programs.modorganizer2.settings
+    );
   };
 }

@@ -25,11 +25,16 @@ pub struct StateInputs {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    /// The configuration the instance was last installed from.
     pub inputs: StateInputs,
-    /// Release entries `sync` linked, so it can remove the ones a later release drops.
+
+    // the next sync removes the entries listed here that are no longer in the configuration.
+    /// Release entries linked into the instance's directory.
     pub linked: BTreeSet<PathBuf>,
-    /// Names `sync` copied into the instance's `plugins` directory, so it can remove the ones a later sync drops.
+    /// Plugin entries copied into the instance's `plugins` directory.
     pub plugins: BTreeSet<PathBuf>,
+    /// Executable titles added to the instance's run menu.
+    pub executables: BTreeSet<String>,
 }
 
 impl State {

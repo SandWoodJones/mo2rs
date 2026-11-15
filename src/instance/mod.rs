@@ -1,7 +1,9 @@
+pub mod executable;
 mod ini;
 pub mod plugin;
 pub mod prefix;
 pub mod release;
+pub mod run_menu;
 mod seeds;
 mod state;
 
@@ -10,15 +12,17 @@ use std::process::{Command, Stdio};
 use std::{iter, os::unix::process::CommandExt, path::PathBuf};
 
 use color_eyre::eyre::{self, Context, eyre};
+use ini::ModOrganizerIni;
 use serde::Deserialize;
 
 use crate::files::PathExt;
 use crate::steam::{Steam, game::Game, protontricks::Protontricks};
 
-use ini::Ini;
+use executable::{Executable, ExecutablePlaceholders};
 use plugin::Plugin;
 use prefix::Prefix;
 use release::Release;
+use run_menu::RunMenu;
 use seeds::Seeds;
 use state::{State, StateInputs};
 
@@ -34,6 +38,8 @@ pub struct Instance {
     pub tricks: Vec<String>,
     #[serde(default)]
     pub plugins: Vec<String>,
+    #[serde(default)]
+    pub executables: Vec<String>,
     #[serde(default)]
     pub seeds: Seeds,
 }
@@ -92,13 +98,11 @@ impl Instance {
         release: &Release,
         prefix: &Prefix,
         plugins: &BTreeMap<String, Plugin>,
+        executables: &BTreeMap<String, Executable>,
         steam: &Steam,
         force: bool,
     ) -> eyre::Result<()> {
-        // the instance's own seeds, then each listed plugin's.
-        let seeds: Vec<&Seeds> = iter::once(&self.seeds)
-            .chain(self.plugins.iter().map(|name| &plugins[name].seeds)) // `Config` rejects names `plugins` doesn't define so indexing it can't panic.
-            .collect();
+        let seeds = self.seeds(plugins);
 
         let inputs = StateInputs {
             release_tree: release.tree.clone(),
@@ -125,18 +129,63 @@ impl Instance {
             seeds.copy_into_profiles(&self.dir)?;
         }
 
+        let game = Game::find(steam, self.app_id)?;
         let previous = State::load(&self.dir);
-        if !force
+        let in_sync = !force
             && previous
                 .as_ref()
                 .is_some_and(|previous| previous.inputs == inputs)
-            && Self::OWNED.iter().all(|name| self.dir.join(name).exists())
-        {
-            tracing::info!("already in sync");
-            return Ok(());
-        }
+            && Self::OWNED.iter().all(|name| self.dir.join(name).exists());
 
-        let game = Game::find(steam, self.app_id)?;
+        // an instance in sync keeps its stamp. Anything else is installed, from the previous stamp if there is one.
+        let mut state = match previous {
+            Some(previous) if in_sync => {
+                tracing::info!("already in sync");
+                previous
+            }
+            previous => self.install(release, prefix, plugins, &game, inputs, previous)?,
+        };
+        // saved before the run menu, so a refused menu write doesn't redo the install next sync.
+        state.save(&self.dir)?;
+
+        // run menu is written even when in sync, so declared entries edited in MO2 are put back.
+        let placeholders = ExecutablePlaceholders {
+            game_dir: game.dir,
+            instance_dir: self.dir.clone(),
+            game_name: self.game_name.clone(),
+        };
+        let declared_exes = self
+            .executables
+            .iter()
+            .map(|title| executables[title].entry(title, &placeholders)) // `Config` rejects titles `executables` doesn't define.
+            .collect();
+        RunMenu::update(
+            &self.dir.join(Release::MOD_ORGANIZER_INI),
+            declared_exes,
+            &state.executables,
+        )?;
+        state.executables = self.executables.iter().cloned().collect();
+
+        state.save(&self.dir)
+    }
+
+    /// The instance's own seeds, then each listed plugin's.
+    fn seeds<'a>(&'a self, plugins: &'a BTreeMap<String, Plugin>) -> Vec<&'a Seeds> {
+        iter::once(&self.seeds)
+            .chain(self.plugins.iter().map(|name| &plugins[name].seeds)) // `Config` rejects names `plugins` doesn't define so indexing it is safe.
+            .collect()
+    }
+
+    /// Installs everything `inputs` describes into this instance and `game`'s prefix
+    fn install(
+        &self,
+        release: &Release,
+        prefix: &Prefix,
+        plugins: &BTreeMap<String, Plugin>,
+        game: &Game,
+        inputs: StateInputs,
+        previous: Option<State>,
+    ) -> eyre::Result<State> {
         if !game.drive_c().is_dir() {
             eyre::bail!(
                 "Steam app {} has no Proton prefix yet. Launch the game once in Steam, then re-run.",
@@ -145,26 +194,33 @@ impl Instance {
         }
         tracing::info!("game at {}", game.dir.display());
 
-        let (previous_linked, previous_fonts, previous_plugins) = previous
-            .map(|state| (state.linked, state.inputs.fonts, state.plugins))
+        let (previous_linked, previous_fonts, previous_plugins, previous_executables) = previous
+            .map(|state| {
+                (
+                    state.linked,
+                    state.inputs.fonts,
+                    state.plugins,
+                    state.executables,
+                )
+            })
             .unwrap_or_default(); // all empty without a stamp.
 
         let plugins_dir = self.dir.join("plugins");
-        let mut copied = BTreeSet::new();
+        let mut copied_plugins = BTreeSet::new();
         for name in &self.plugins {
-            copied.extend(plugins[name].entries()?);
+            copied_plugins.extend(plugins[name].entries()?);
         }
-
-        Plugin::remove_stale(&plugins_dir, previous_plugins, &copied)?; // runs before `link_release`, so a release entry that a dropped plugin had replaced is copied back.
+        Plugin::remove_stale(&plugins_dir, previous_plugins, &copied_plugins)?; // runs before `link_release` so a release entry that a dropped plugin had replaced is copied back.
         let linked = release.link_release(&self.dir, previous_linked)?;
         for name in &self.plugins {
             tracing::info!("installing plugin {name}");
             plugins[name].copy_into(&plugins_dir)?;
         }
-        prefix.install_fonts(&game, previous_fonts.into_keys())?;
+
+        prefix.install_fonts(game, previous_fonts.into_keys())?;
 
         // `seed_with` never overwrites, so MO2's own edits to its ini survive syncs.
-        let ini = Ini {
+        let ini = ModOrganizerIni {
             game_name: self.game_name.clone(),
             game_dir: game.dir.clone(),
             version: release.version.clone(),
@@ -176,8 +232,8 @@ impl Instance {
         let app_data = game.local_app_data().join("ModOrganizer");
         Release::seed_nxm_handler_ini([&self.dir, &app_data])?;
 
-        for seed in &seeds {
-            seed.copy_into_prefix(&game)?;
+        for seed in self.seeds(plugins) {
+            seed.copy_into_prefix(game)?;
         }
 
         game.write_app_id(self.app_id)?;
@@ -193,12 +249,13 @@ impl Instance {
         tracing::info!("importing {}", tweaks.display());
         protontricks.import_registry(&tweaks)?;
 
-        State {
+        Ok(State {
             inputs,
             linked,
-            plugins: copied,
-        }
-        .save(&self.dir)
+            plugins: copied_plugins,
+            // `sync` updates the run menu from these after installing.
+            executables: previous_executables,
+        })
     }
 
     /// Deletes everything in this instance that `sync` can recreate.
@@ -240,7 +297,7 @@ impl Instance {
     }
 
     /// Whether any Mod Organizer is running under Wine.
-    fn mod_organizer_running() -> eyre::Result<bool> {
+    pub fn mod_organizer_running() -> eyre::Result<bool> {
         // `pgrep` exits successfully only when something matched.
         let status = Command::new("pgrep")
             .args(["-f", r"Z:.*ModOrganizer\.exe"])

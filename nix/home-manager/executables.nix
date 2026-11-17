@@ -9,6 +9,12 @@
         type = lib.types.attrsOf (
           lib.types.submodule {
             options = {
+              tree = lib.mkOption {
+                type = lib.types.nullOr lib.types.path;
+                default = null;
+                description = "The program's files, copied into each instance's `tools/<title>` directory. Null means none.";
+              };
+
               binary = lib.mkOption {
                 type = lib.types.str;
                 description = "The program started from the run menu.";
@@ -53,7 +59,7 @@
           }
         );
         default = { };
-        description = "Programs added to Mod Organizer's run menu in the instances that list them, keyed by title.\n`{game}`, `{instance}` and `{game_name}` in their paths and arguments are expanded to the game's directory, the instance's directory and the instance's `game_name` respectively.";
+        description = "Programs added to Mod Organizer's run menu in the instances that list them, keyed by title.\nIn their paths and arguments, `{game}` is expanded to the game's directory, `{instance}` to the instance's directory, `{game_name}` to the instance's `game_name` and `{tree}` to the directory `tree` is copied into.";
       };
     };
   };

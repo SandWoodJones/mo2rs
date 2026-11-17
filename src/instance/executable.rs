@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::{collections::BTreeMap, iter};
 
 use serde::Deserialize;
 use serde_inline_default::serde_inline_default;
@@ -15,8 +15,8 @@ pub struct ExecutablePlaceholders {
 
 impl ExecutablePlaceholders {
     /// `value` with its placeholders expanded, directories as Wine sees them.
-    fn expand(&self, value: &str) -> String {
-        value
+    fn expand(&self, value: &str, tree_dir: Option<&Path>) -> String {
+        let value = value
             .replace(
                 "{game}",
                 &Self::wine_path(&self.game_dir.display().to_string()),
@@ -25,12 +25,16 @@ impl ExecutablePlaceholders {
                 "{instance}",
                 &Self::wine_path(&self.instance_dir.display().to_string()),
             )
-            .replace("{game_name}", &self.game_name)
+            .replace("{game_name}", &self.game_name);
+        match tree_dir {
+            Some(dir) => value.replace("{tree}", &Self::wine_path(&dir.display().to_string())),
+            None => value,
+        }
     }
 
     /// `value` expanded as a path, as Wine sees it.
-    fn path(&self, value: &str) -> String {
-        Self::wine_path(&self.expand(value))
+    fn path(&self, value: &str, tree_dir: Option<&Path>) -> String {
+        Self::wine_path(&self.expand(value, tree_dir))
     }
 
     // Wine's `Z:` drive is the Linux root.
@@ -48,6 +52,7 @@ impl ExecutablePlaceholders {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Executable {
+    pub tree: Option<PathBuf>,
     pub binary: String,
     #[serde(default)]
     pub arguments: Vec<String>,
@@ -62,6 +67,19 @@ pub struct Executable {
 }
 
 impl Executable {
+    /// The directory under `instance_dir` that a program's tree is copied into.
+    pub fn tree_dir(instance_dir: &Path, title: &str) -> PathBuf {
+        instance_dir.join("tools").join(title)
+    }
+
+    /// Whether `{tree}` appears in this program's binary, arguments or working directory.
+    pub fn uses_tree(&self) -> bool {
+        iter::once(&self.binary)
+            .chain(&self.arguments)
+            .chain(&self.working_directory)
+            .any(|value| value.contains("{tree}"))
+    }
+
     /// This program's run menu entry, titled `title`.
     pub fn entry(
         &self,
@@ -76,10 +94,15 @@ impl Executable {
                 .unwrap_or_default()
         });
 
+        let tree_dir = self
+            .tree
+            .as_ref()
+            .map(|_| Self::tree_dir(&placeholders.instance_dir, title));
+
         let arguments: Vec<String> = self
             .arguments
             .iter()
-            .map(|argument| placeholders.expand(argument))
+            .map(|argument| placeholders.expand(argument, tree_dir.as_deref()))
             // arguments become one command line, so arguments with spaces are quoted.
             .map(|argument| {
                 if argument.contains(' ') {
@@ -92,7 +115,10 @@ impl Executable {
 
         [
             ("arguments", RunMenu::escape(&arguments.join(" "))),
-            ("binary", RunMenu::escape(&placeholders.path(&self.binary))),
+            (
+                "binary",
+                RunMenu::escape(&placeholders.path(&self.binary, tree_dir.as_deref())),
+            ),
             ("hide", self.hide.to_string()),
             ("ownicon", self.own_icon.to_string()),
             (
@@ -105,7 +131,7 @@ impl Executable {
             ("toolbar", self.toolbar.to_string()),
             (
                 "workingDirectory",
-                RunMenu::escape(&placeholders.path(&working_directory)),
+                RunMenu::escape(&placeholders.path(&working_directory, tree_dir.as_deref())),
             ),
         ]
         .into_iter()
@@ -168,5 +194,24 @@ mod tests {
             "Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition"
         );
         assert_eq!(entry["steamAppID"], "489830");
+    }
+
+    #[test]
+    fn a_tree_placeholder_expands_to_the_tools_directory() {
+        let bethini: Executable = toml::from_str(indoc! {r#"
+            tree = "/opt/bethini-pie"
+            binary = "{tree}/Bethini.exe"
+        "#})
+        .unwrap();
+
+        let entry = bethini.entry("Bethini Pie", &placeholders());
+        assert_eq!(
+            entry["binary"],
+            "Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie/Bethini.exe"
+        );
+        assert_eq!(
+            entry["workingDirectory"],
+            "Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie"
+        );
     }
 }

@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use color_eyre::eyre::{self, Context};
 use serde::{Deserialize, Serialize};
 
+use super::tools::ToolTrees;
+
 /// The configuration `mo2 sync` installs an instance from.
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +19,8 @@ pub struct StateInputs {
     pub fonts: BTreeMap<String, PathBuf>,
     // Each prefix seed's file, keyed by its path under `drive_c`
     pub prefix_seeds: BTreeMap<PathBuf, PathBuf>,
+    /// The trees of the executables the instance lists.
+    pub tools: ToolTrees,
     /// The `.reg` text imported into the prefix
     pub tweaks: String,
 }

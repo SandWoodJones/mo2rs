@@ -6,6 +6,7 @@ pub mod release;
 pub mod run_menu;
 mod seeds;
 mod state;
+pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
@@ -25,6 +26,7 @@ use release::Release;
 use run_menu::RunMenu;
 use seeds::Seeds;
 use state::{State, StateInputs};
+use tools::ToolTrees;
 
 /// One Mod Organizer install, set up for one Steam game.
 #[derive(Deserialize)]
@@ -117,11 +119,12 @@ impl Instance {
                 .chain(self.tricks.iter().cloned())
                 .collect(),
             fonts: prefix.font_files(),
-            tweaks: prefix.to_string(),
             prefix_seeds: seeds
                 .iter()
                 .flat_map(|seeds| seeds.prefix_files())
                 .collect(),
+            tools: ToolTrees::new(&self.executables, executables),
+            tweaks: prefix.to_string(),
         };
 
         // MO2 creates profiles after the first sync so they're seeded even when in sync.
@@ -194,13 +197,14 @@ impl Instance {
         }
         tracing::info!("game at {}", game.dir.display());
 
-        let (previous_linked, previous_fonts, previous_plugins, previous_executables) = previous
+        let (prev_linked, prev_plugins, prev_fonts, prev_executables, prev_tools) = previous
             .map(|state| {
                 (
                     state.linked,
-                    state.inputs.fonts,
                     state.plugins,
+                    state.inputs.fonts,
                     state.executables,
+                    state.inputs.tools,
                 )
             })
             .unwrap_or_default(); // all empty without a stamp.
@@ -210,14 +214,17 @@ impl Instance {
         for name in &self.plugins {
             copied_plugins.extend(plugins[name].entries()?);
         }
-        Plugin::remove_stale(&plugins_dir, previous_plugins, &copied_plugins)?; // runs before `link_release` so a release entry that a dropped plugin had replaced is copied back.
-        let linked = release.link_release(&self.dir, previous_linked)?;
+        Plugin::remove_stale(&plugins_dir, prev_plugins, &copied_plugins)?; // runs before `link_release` so a release entry that a dropped plugin had replaced is copied back.
+        let linked = release.link_release(&self.dir, prev_linked)?;
         for name in &self.plugins {
             tracing::info!("installing plugin {name}");
             plugins[name].copy_into(&plugins_dir)?;
         }
 
-        prefix.install_fonts(game, previous_fonts.into_keys())?;
+        inputs.tools.remove_stale(&self.dir, &prev_tools)?;
+        inputs.tools.copy_into(&self.dir)?;
+
+        prefix.install_fonts(game, prev_fonts.into_keys())?;
 
         // `seed_with` never overwrites, so MO2's own edits to its ini survive syncs.
         let ini = ModOrganizerIni {
@@ -254,7 +261,7 @@ impl Instance {
             linked,
             plugins: copied_plugins,
             // `sync` updates the run menu from these after installing.
-            executables: previous_executables,
+            executables: prev_executables,
         })
     }
 

@@ -17,6 +17,8 @@ enum ConfigError {
     UndefinedPlugin { slug: String, name: String },
     #[error("instance {slug} lists executable {title}, which [executables] doesn't define")]
     UndefinedExecutable { slug: String, title: String },
+    #[error("executable {title} uses {{tree}} but has no tree")]
+    UndefinedTree { title: String },
     #[error("instance {slug} seeds {} from both {first} and {second}", .path.display())]
     SharedSeed {
         slug: String,
@@ -43,8 +45,16 @@ struct ConfigFile {
 }
 
 impl ConfigFile {
-    /// Checks each instance against the catalog entries it lists.
+    /// Checks each catalog entry, and each instance against the catalog entries it lists.
     fn check(&self) -> Result<(), ConfigError> {
+        for (title, executable) in &self.executables {
+            if executable.tree.is_none() && executable.uses_tree() {
+                return Err(ConfigError::UndefinedTree {
+                    title: title.clone(),
+                });
+            }
+        }
+
         for (slug, instance) in &self.instances {
             let mut sources = vec![(String::from("the instance"), &instance.seeds)];
 
@@ -196,6 +206,10 @@ mod tests {
         assert!(loot.own_icon);
         assert_eq!(loot.working_directory, None);
         assert_eq!(config.executables["SKSE"].steam_app_id, Some(489_830));
+        assert_eq!(
+            config.executables["Bethini Pie"].tree.as_deref(),
+            Some(Path::new("/opt/bethini-pie"))
+        );
 
         let skyrim = &config.instances["skyrimspecialedition"];
         assert!(skyrim.enable);
@@ -203,7 +217,7 @@ mod tests {
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id, 489_830);
         assert_eq!(skyrim.plugins, ["notes"]);
-        assert_eq!(skyrim.executables, ["LOOT", "SKSE"]);
+        assert_eq!(skyrim.executables, ["LOOT", "SKSE", "Bethini Pie"]);
         assert_eq!(
             skyrim.seeds.prefix[Path::new("users/steamuser/AppData/Local/LOOT/settings.toml")],
             Path::new("/home/user/mo2-seeds/loot-settings.toml")
@@ -269,6 +283,22 @@ mod tests {
             result,
             Err(ConfigError::UndefinedExecutable { .. })
         ));
+    }
+
+    #[test]
+    fn an_executable_using_tree_without_one_is_rejected() {
+        let result = check(
+            r#"
+            [release]
+            version = "2.5.2"
+            tree = "/opt/modorganizer2/2.5.2"
+
+            [executables."Bethini Pie"]
+            binary = "{tree}/Bethini.exe"
+            "#,
+        );
+
+        assert!(matches!(result, Err(ConfigError::UndefinedTree { .. })));
     }
 
     #[test]

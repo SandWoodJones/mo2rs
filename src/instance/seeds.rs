@@ -14,7 +14,7 @@ pub enum SeedPathError {
 }
 
 /// A seed's path inside the directory it's copied into, which can't lead out of it.
-#[derive(PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "PathBuf")]
 pub struct SeedPath(PathBuf);
 
@@ -49,7 +49,7 @@ impl Borrow<Path> for SeedPath {
 }
 
 /// The files `mo2 sync` copies into an instance's prefix and profiles when nothing is at their path yet.
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Seeds {
     /// Keyed by the path under the prefix's `drive_c`.

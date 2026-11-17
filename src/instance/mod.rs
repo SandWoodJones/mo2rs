@@ -4,22 +4,21 @@ pub mod plugin;
 pub mod prefix;
 pub mod release;
 pub mod run_menu;
-mod seeds;
+pub mod seeds;
 mod state;
 pub mod tools;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
 use std::{iter, os::unix::process::CommandExt, path::PathBuf};
 
 use color_eyre::eyre::{self, Context, eyre};
 use ini::ModOrganizerIni;
-use serde::Deserialize;
 
 use crate::files::PathExt;
 use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks};
 
-use executable::{Executable, ExecutablePlaceholders};
+use executable::{Executable, ExecutablePlaceholders, ExecutableTitle};
 use plugin::Plugin;
 use prefix::Prefix;
 use release::Release;
@@ -28,21 +27,21 @@ use seeds::Seeds;
 use state::{State, StateInputs};
 use tools::ToolTrees;
 
+/// A catalog entry an instance lists, with the key it lists it by.
+pub struct Listed<K, V> {
+    pub key: K,
+    pub value: V,
+}
+
 /// One Mod Organizer install, set up for one Steam game.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Instance {
     pub enable: bool,
     pub game_name: String,
     pub dir: PathBuf,
     pub app_id: AppId,
-    #[serde(default)]
     pub tricks: Vec<String>,
-    #[serde(default)]
-    pub plugins: Vec<String>,
-    #[serde(default)]
-    pub executables: Vec<String>,
-    #[serde(default)]
+    pub plugins: Vec<Listed<String, Plugin>>,
+    pub executables: Vec<Listed<ExecutableTitle, Executable>>,
     pub seeds: Seeds,
 }
 
@@ -99,19 +98,17 @@ impl Instance {
         &self,
         release: &Release,
         prefix: &Prefix,
-        plugins: &BTreeMap<String, Plugin>,
-        executables: &BTreeMap<String, Executable>,
         steam: &Steam,
         force: bool,
     ) -> eyre::Result<()> {
-        let seeds = self.seeds(plugins);
+        let seeds = self.seeds();
 
         let inputs = StateInputs {
             release_tree: release.tree.clone(),
             plugins: self
                 .plugins
                 .iter()
-                .map(|name| (name.clone(), plugins[name].tree.clone()))
+                .map(|plugin| (plugin.key.clone(), plugin.value.tree.clone()))
                 .collect(),
             tricks: Self::COMMON_TRICKS
                 .iter()
@@ -123,7 +120,7 @@ impl Instance {
                 .iter()
                 .flat_map(|seeds| seeds.prefix_files())
                 .collect(),
-            tools: ToolTrees::new(&self.executables, executables),
+            tools: ToolTrees::new(&self.executables),
             tweaks: prefix.to_string(),
         };
 
@@ -146,7 +143,7 @@ impl Instance {
                 tracing::info!("already in sync");
                 previous
             }
-            previous => self.install(release, prefix, plugins, &game, inputs, previous)?,
+            previous => self.install(release, prefix, &game, inputs, previous)?,
         };
         // saved before the run menu, so a refused menu write doesn't redo the install next sync.
         state.save(&self.dir)?;
@@ -160,22 +157,26 @@ impl Instance {
         let declared_exes = self
             .executables
             .iter()
-            .map(|title| executables[title].entry(title, &placeholders)) // `Config` rejects titles `executables` doesn't define.
+            .map(|executable| executable.value.entry(&executable.key, &placeholders))
             .collect();
         RunMenu::update(
             &self.dir.join(Release::MOD_ORGANIZER_INI),
             declared_exes,
             &state.executables,
         )?;
-        state.executables = self.executables.iter().cloned().collect();
+        state.executables = self
+            .executables
+            .iter()
+            .map(|executable| executable.key.clone())
+            .collect();
 
         state.save(&self.dir)
     }
 
     /// The instance's own seeds, then each listed plugin's.
-    fn seeds<'a>(&'a self, plugins: &'a BTreeMap<String, Plugin>) -> Vec<&'a Seeds> {
+    fn seeds(&self) -> Vec<&Seeds> {
         iter::once(&self.seeds)
-            .chain(self.plugins.iter().map(|name| &plugins[name].seeds)) // `Config` rejects names `plugins` doesn't define so indexing it is safe.
+            .chain(self.plugins.iter().map(|plugin| &plugin.value.seeds))
             .collect()
     }
 
@@ -184,7 +185,6 @@ impl Instance {
         &self,
         release: &Release,
         prefix: &Prefix,
-        plugins: &BTreeMap<String, Plugin>,
         game: &Game,
         inputs: StateInputs,
         previous: Option<State>,
@@ -211,14 +211,14 @@ impl Instance {
 
         let plugins_dir = self.dir.join("plugins");
         let mut copied_plugins = BTreeSet::new();
-        for name in &self.plugins {
-            copied_plugins.extend(plugins[name].entries()?);
+        for plugin in &self.plugins {
+            copied_plugins.extend(plugin.value.entries()?);
         }
         Plugin::remove_stale(&plugins_dir, prev_plugins, &copied_plugins)?; // runs before `link_release` so a release entry that a dropped plugin had replaced is copied back.
         let linked = release.link_release(&self.dir, prev_linked)?;
-        for name in &self.plugins {
-            tracing::info!("installing plugin {name}");
-            plugins[name].copy_into(&plugins_dir)?;
+        for plugin in &self.plugins {
+            tracing::info!("installing plugin {}", plugin.key);
+            plugin.value.copy_into(&plugins_dir)?;
         }
 
         inputs.tools.remove_stale(&self.dir, &prev_tools)?;
@@ -235,7 +235,7 @@ impl Instance {
         let app_data = game.local_app_data().join("ModOrganizer");
         Release::seed_nxm_handler_ini([&self.dir, &app_data])?;
 
-        for seed in self.seeds(plugins) {
+        for seed in self.seeds() {
             seed.copy_into_prefix(game)?;
         }
 

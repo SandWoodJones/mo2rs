@@ -66,14 +66,7 @@ impl Cli {
                 for (slug, instance) in &config.instances {
                     let result = if instance.enable {
                         tracing::info!("syncing {slug}");
-                        instance.sync(
-                            &config.release,
-                            &config.prefix,
-                            &config.plugins,
-                            &config.executables,
-                            &config.steam,
-                            force,
-                        )
+                        instance.sync(&config.release, &config.prefix, &config.steam, force)
                     } else {
                         tracing::info!("tearing down {slug}");
                         instance.teardown()

@@ -1,12 +1,53 @@
-use std::iter;
+use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
+use std::{borrow::Borrow, iter};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_inline_default::serde_inline_default;
 
 use crate::steam::AppId;
 
 use super::{ini::ModOrganizerIni, run_menu::entry::RunMenuEntry};
+
+#[derive(Debug, thiserror::Error)]
+#[error("executable title {0:?} isn't a single directory name")]
+pub struct ExecutableTitleError(pub String);
+
+/// The title an executable is defined under in `[executables]` and listed by in an instance.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ExecutableTitle(String);
+
+impl TryFrom<String> for ExecutableTitle {
+    type Error = ExecutableTitleError;
+
+    fn try_from(title: String) -> Result<Self, Self::Error> {
+        if Path::new(&title).file_name() == Some(title.as_ref()) && !title.contains('\\') {
+            Ok(Self(title))
+        } else {
+            Err(ExecutableTitleError(title))
+        }
+    }
+}
+
+impl AsRef<str> for ExecutableTitle {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Display for ExecutableTitle {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+// lets a map keyed by title be looked up with a plain `&str`
+impl Borrow<str> for ExecutableTitle {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
 
 /// The values `{game}`, `{instance}` and `{game_name}` expand to in an executable.
 pub struct ExecutablePlaceholders {
@@ -51,7 +92,7 @@ impl ExecutablePlaceholders {
 
 /// A program added to Mod Organizer's run menu in the instances that list it.
 #[serde_inline_default]
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Executable {
     pub tree: Option<PathBuf>,
@@ -70,8 +111,8 @@ pub struct Executable {
 
 impl Executable {
     /// The directory under `instance_dir` that a program's tree is copied into.
-    pub fn tree_dir(instance_dir: &Path, title: &str) -> PathBuf {
-        instance_dir.join("tools").join(title)
+    pub fn tree_dir(instance_dir: &Path, title: &ExecutableTitle) -> PathBuf {
+        instance_dir.join("tools").join(&title.0)
     }
 
     /// Whether `{tree}` appears in this program's binary, arguments or working directory.
@@ -83,7 +124,11 @@ impl Executable {
     }
 
     /// This program's run menu entry, titled `title`.
-    pub fn entry(&self, title: &str, placeholders: &ExecutablePlaceholders) -> RunMenuEntry {
+    pub fn entry(
+        &self,
+        title: &ExecutableTitle,
+        placeholders: &ExecutablePlaceholders,
+    ) -> RunMenuEntry {
         // falls back to `binary`'s parent directory, or none if `binary` has no parent.
         let working_directory = self.working_directory.clone().unwrap_or_else(|| {
             Path::new(&self.binary)
@@ -125,7 +170,7 @@ impl Executable {
                     .map(|id| id.to_string())
                     .unwrap_or_default(), // empty when the program gets no app id.
             ),
-            ("title", ModOrganizerIni::escape(title)),
+            ("title", ModOrganizerIni::escape(&title.0)),
             ("toolbar", self.toolbar.to_string()),
             (
                 "workingDirectory",
@@ -162,7 +207,7 @@ mod tests {
         "#})
         .unwrap();
 
-        let entry = loot.entry("LOOT", &placeholders());
+        let entry = loot.entry(&"LOOT".to_string().try_into().unwrap(), &placeholders());
         assert_eq!(
             entry.get("arguments"),
             Some(
@@ -183,7 +228,7 @@ mod tests {
         "#})
         .unwrap();
 
-        let entry = skse.entry("SKSE", &placeholders());
+        let entry = skse.entry(&"SKSE".to_string().try_into().unwrap(), &placeholders());
         assert_eq!(
             entry.get("binary"),
             Some(
@@ -205,7 +250,10 @@ mod tests {
         "#})
         .unwrap();
 
-        let entry = bethini.entry("Bethini Pie", &placeholders());
+        let entry = bethini.entry(
+            &"Bethini Pie".to_string().try_into().unwrap(),
+            &placeholders(),
+        );
         assert_eq!(
             entry.get("binary"),
             Some("Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie/Bethini.exe")
@@ -214,5 +262,13 @@ mod tests {
             entry.get("workingDirectory"),
             Some("Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie")
         );
+    }
+
+    #[test]
+    fn a_title_must_be_one_directory_name() {
+        for title in ["", ".", "..", "/home/user", "../mods", "a/b", r"a\b"] {
+            assert!(ExecutableTitle::try_from(title.to_string()).is_err());
+        }
+        assert!(ExecutableTitle::try_from("Bethini Pie".to_string()).is_ok());
     }
 }

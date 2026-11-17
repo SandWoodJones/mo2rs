@@ -5,24 +5,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::PathExt;
 
-use super::executable::Executable;
+use super::Listed;
+use super::executable::{Executable, ExecutableTitle};
 
 /// An instance's executable trees, keyed by title.
 #[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ToolTrees(BTreeMap<String, PathBuf>);
+pub struct ToolTrees(BTreeMap<ExecutableTitle, PathBuf>);
 
 impl ToolTrees {
-    /// The trees of the executables titled in `titles`.
-    pub fn new(titles: &[String], executables: &BTreeMap<String, Executable>) -> Self {
+    /// The trees of `executables`, keyed by title.
+    pub fn new(executables: &[Listed<ExecutableTitle, Executable>]) -> Self {
         Self(
-            titles
+            executables
                 .iter()
-                .filter_map(|title| {
-                    executables[title] // `Config` rejects titles `executables` doesn't define.
+                .filter_map(|executable| {
+                    executable
+                        .value
                         .tree
                         .clone()
-                        .map(|tree| (title.clone(), tree)) // skips executables without a tree.
+                        .map(|tree| (executable.key.clone(), tree)) // skips executables without a tree.
                 })
                 .collect(),
         )
@@ -62,27 +64,28 @@ mod tests {
 
     #[test]
     fn tool_trees_come_from_listed_executables_with_a_tree() {
-        let executables: BTreeMap<String, Executable> = toml::from_str(indoc! {r#"
+        let executables: BTreeMap<ExecutableTitle, Executable> = toml::from_str(indoc! {r#"
             [LOOT]
             binary = "/opt/loot/LOOT.exe"
 
             ["Bethini Pie"]
             tree = "/opt/bethini-pie"
             binary = "{tree}/Bethini.exe"
-
-            [SSEEdit]
-            tree = "/opt/sseedit"
-            binary = "{tree}/xTESEdit.exe"
         "#})
         .unwrap();
 
-        let trees = ToolTrees::new(
-            &["LOOT".to_string(), "Bethini Pie".to_string()],
-            &executables,
-        );
+        let executables: Vec<Listed<ExecutableTitle, Executable>> = executables
+            .into_iter()
+            .map(|(key, value)| Listed { key, value })
+            .collect();
+
+        let trees = ToolTrees::new(&executables);
         assert_eq!(
             trees.0,
-            BTreeMap::from([("Bethini Pie".to_string(), PathBuf::from("/opt/bethini-pie"))])
+            BTreeMap::from([(
+                ExecutableTitle::try_from("Bethini Pie".to_string()).unwrap(),
+                PathBuf::from("/opt/bethini-pie")
+            )])
         );
     }
 }

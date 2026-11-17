@@ -5,7 +5,7 @@ use std::path::Path;
 
 use color_eyre::eyre;
 
-use super::{Instance, ini::ModOrganizerIni};
+use super::{Instance, executable::ExecutableTitle, ini::ModOrganizerIni};
 
 use entry::RunMenuEntry;
 
@@ -20,11 +20,11 @@ impl RunMenu {
     pub const SECTION: &str = "customExecutables";
 
     /// Puts `declared` in place of the entries an earlier sync declared, keeping the user's own.
-    pub fn merge(&mut self, declared: Vec<RunMenuEntry>, previous: &BTreeSet<String>) {
+    pub fn merge(&mut self, declared: Vec<RunMenuEntry>, previous: &BTreeSet<ExecutableTitle>) {
         // menu stores titles escaped, so the earlier sync's titles are escaped to match.
         let previous: BTreeSet<String> = previous
             .iter()
-            .map(|title| ModOrganizerIni::escape(title))
+            .map(|title| ModOrganizerIni::escape(title.as_ref()))
             .collect();
         let mut declared: BTreeMap<String, RunMenuEntry> = declared
             .into_iter()
@@ -60,7 +60,7 @@ impl RunMenu {
     pub fn update(
         path: &Path,
         declared: Vec<RunMenuEntry>,
-        previous: &BTreeSet<String>,
+        previous: &BTreeSet<ExecutableTitle>,
     ) -> eyre::Result<()> {
         let mut ini = ModOrganizerIni::load(path)?;
 
@@ -175,7 +175,7 @@ mod tests {
         let (_, mut menu) = parsed();
         menu.merge(
             vec![entry("BethINI"), entry("SKSE")],
-            &BTreeSet::from(["LOOT".to_string()]),
+            &BTreeSet::from([ExecutableTitle::try_from("LOOT".to_string()).unwrap()]),
         );
         assert_eq!(titles(&menu), ["SKSE", "BethINI"]);
         assert_eq!(menu.entries[0], entry("SKSE"));

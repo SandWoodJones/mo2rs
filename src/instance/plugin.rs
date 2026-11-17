@@ -8,7 +8,7 @@ use crate::files::PathExt;
 use super::seeds::Seeds;
 
 /// A Mod Organizer plugin installed into the instances that list it.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plugin {
     pub tree: PathBuf,

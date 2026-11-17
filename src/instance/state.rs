@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use color_eyre::eyre::{self, Context};
 use serde::{Deserialize, Serialize};
 
-use super::tools::ToolTrees;
+use super::{executable::ExecutableTitle, tools::ToolTrees};
 
 /// The configuration `mo2 sync` installs an instance from.
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +38,7 @@ pub struct State {
     /// Plugin entries copied into the instance's `plugins` directory.
     pub plugins: BTreeSet<PathBuf>,
     /// Executable titles added to the instance's run menu.
-    pub executables: BTreeSet<String>,
+    pub executables: BTreeSet<ExecutableTitle>,
 }
 
 impl State {

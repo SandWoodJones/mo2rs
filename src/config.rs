@@ -1,24 +1,28 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::{collections::BTreeMap, iter};
 
 use color_eyre::eyre::{self, Context};
 use etcetera::BaseStrategy;
 use serde::de::{self, DeserializeSeed};
 use serde::{Deserialize, Deserializer};
 
+use super::instance::executable::{Executable, ExecutableTitle};
 use super::instance::{
-    Instance, executable::Executable, plugin::Plugin, prefix::Prefix, release::Release,
+    Instance, Listed, plugin::Plugin, prefix::Prefix, release::Release, seeds::Seeds,
 };
-use super::steam::Steam;
+use super::steam::{AppId, Steam};
 
 #[derive(Debug, thiserror::Error)]
 enum ConfigError {
     #[error("instance {slug} lists plugin {name}, which [plugins] doesn't define")]
     UndefinedPlugin { slug: String, name: String },
     #[error("instance {slug} lists executable {title}, which [executables] doesn't define")]
-    UndefinedExecutable { slug: String, title: String },
+    UndefinedExecutable {
+        slug: String,
+        title: ExecutableTitle,
+    },
     #[error("executable {title} uses {{tree}} but has no tree")]
-    UndefinedTree { title: String },
+    UndefinedTree { title: ExecutableTitle },
     #[error("instance {slug} seeds {} from both {first} and {second}", .path.display())]
     SharedSeed {
         slug: String,
@@ -26,6 +30,75 @@ enum ConfigError {
         first: String,
         second: String,
     },
+}
+
+/// An instance as `config.toml` writes it, listing catalog entries by key.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstanceFile {
+    enable: bool,
+    game_name: String,
+    dir: PathBuf,
+    app_id: AppId,
+    #[serde(default)]
+    tricks: Vec<String>,
+    #[serde(default)]
+    plugins: Vec<String>,
+    #[serde(default)]
+    executables: Vec<ExecutableTitle>,
+    #[serde(default)]
+    seeds: Seeds,
+}
+
+impl InstanceFile {
+    /// The instance, with each plugin and executable it lists taken from the catalogs.
+    fn resolve(
+        self,
+        slug: &str,
+        plugins: &BTreeMap<String, Plugin>,
+        executables: &BTreeMap<ExecutableTitle, Executable>,
+    ) -> Result<Instance, ConfigError> {
+        let plugins = Self::look_up(self.plugins, plugins, |name| ConfigError::UndefinedPlugin {
+            slug: slug.to_string(),
+            name,
+        })?;
+        let executables = Self::look_up(self.executables, executables, |title| {
+            ConfigError::UndefinedExecutable {
+                slug: slug.to_string(),
+                title,
+            }
+        })?;
+
+        Ok(Instance {
+            enable: self.enable,
+            game_name: self.game_name,
+            dir: self.dir,
+            app_id: self.app_id,
+            tricks: self.tricks,
+            plugins,
+            executables,
+            seeds: self.seeds,
+        })
+    }
+
+    /// Pairs each of `keys` with its entry in `catalog`.
+    // `K` and `V` are any catalog's keys and entries.
+    fn look_up<K: Ord, V: Clone>(
+        keys: Vec<K>,
+        catalog: &BTreeMap<K, V>,
+        undefined: impl Fn(K) -> ConfigError,
+    ) -> Result<Vec<Listed<K, V>>, ConfigError> {
+        keys.into_iter()
+            // a key the catalog has becomes its entry, one it lacks becomes an error.
+            .map(|key| match catalog.get(&key) {
+                Some(value) => Ok(Listed {
+                    key,
+                    value: value.clone(),
+                }),
+                None => Err(undefined(key)),
+            })
+            .collect() // all the entries, or the first error.
+    }
 }
 
 /// `config.toml` as written before unseriazable defaults.
@@ -39,14 +112,14 @@ struct ConfigFile {
     #[serde(default)]
     plugins: BTreeMap<String, Plugin>,
     #[serde(default)]
-    executables: BTreeMap<String, Executable>,
+    executables: BTreeMap<ExecutableTitle, Executable>,
     #[serde(default)]
-    instances: BTreeMap<String, Instance>,
+    instances: BTreeMap<String, InstanceFile>,
 }
 
 impl ConfigFile {
-    /// Checks each catalog entry, and each instance against the catalog entries it lists.
-    fn check(&self) -> Result<(), ConfigError> {
+    /// Checks each catalog entry, and resolves each instance against the catalog entries it lists.
+    fn into_config(self, home: &Path) -> Result<Config, ConfigError> {
         for (title, executable) in &self.executables {
             if executable.tree.is_none() && executable.uses_tree() {
                 return Err(ConfigError::UndefinedTree {
@@ -55,51 +128,49 @@ impl ConfigFile {
             }
         }
 
-        for (slug, instance) in &self.instances {
-            let mut sources = vec![(String::from("the instance"), &instance.seeds)];
+        let mut instances = BTreeMap::new();
+        for (slug, instance) in self.instances {
+            let instance = instance.resolve(&slug, &self.plugins, &self.executables)?;
 
-            for name in &instance.plugins {
-                let Some(plugin) = self.plugins.get(name) else {
-                    return Err(ConfigError::UndefinedPlugin {
-                        slug: slug.clone(),
-                        name: name.clone(),
-                    });
-                };
-                sources.push((format!("plugin {name}"), &plugin.seeds));
-            }
-            for title in &instance.executables {
-                if !self.executables.contains_key(title) {
-                    return Err(ConfigError::UndefinedExecutable {
-                        slug: slug.clone(),
-                        title: title.clone(),
-                    });
-                }
-            }
+            // the instance's own seeds, then each plugin's, with the source name `SharedSeed` reports.
+            let sources = iter::once((String::from("the instance"), &instance.seeds)).chain(
+                instance
+                    .plugins
+                    .iter()
+                    .map(|plugin| (format!("plugin {}", plugin.key), &plugin.value.seeds)),
+            );
 
             // prefix and profile seeds are copied into different directories, so each gets its own map mapping a seed path to the source that seeds it.
             let mut prefix = BTreeMap::new();
             let mut profile = BTreeMap::new();
-            for (source, seeds) in &sources {
+            for (source, seeds) in sources {
                 // checks this source's prefix seeds against `prefix`, then its profile seeds against `profile`.
                 for (owners, paths) in
                     [(&mut prefix, &seeds.prefix), (&mut profile, &seeds.profile)]
                 {
                     for path in paths.keys() {
                         // `insert` returns the source already mapped to `path`, if there is one.
-                        if let Some(first) = owners.insert(path, source) {
+                        if let Some(first) = owners.insert(path, source.clone()) {
                             return Err(ConfigError::SharedSeed {
-                                slug: slug.clone(),
+                                slug,
                                 path: path.as_ref().to_path_buf(),
-                                first: first.clone(),
-                                second: source.clone(),
+                                first,
+                                second: source,
                             });
                         }
                     }
                 }
             }
+
+            instances.insert(slug, instance);
         }
 
-        Ok(())
+        Ok(Config {
+            release: self.release,
+            steam: self.steam.unwrap_or_else(|| Steam::in_home(home)),
+            prefix: self.prefix,
+            instances,
+        })
     }
 }
 
@@ -108,10 +179,6 @@ pub struct Config {
     pub release: Release,
     pub steam: Steam,
     pub prefix: Prefix,
-    /// Keyed by name.
-    pub plugins: BTreeMap<String, Plugin>,
-    /// Keyed by title.
-    pub executables: BTreeMap<String, Executable>,
     /// Keyed by slug.
     pub instances: BTreeMap<String, Instance>,
 }
@@ -145,17 +212,9 @@ impl<'de> DeserializeSeed<'de> for ConfigDefaults {
     type Value = Config;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-        let file = ConfigFile::deserialize(deserializer)?;
-        file.check().map_err(de::Error::custom)?;
-
-        Ok(Config {
-            release: file.release,
-            steam: file.steam.unwrap_or_else(|| Steam::in_home(&self.home)),
-            prefix: file.prefix,
-            plugins: file.plugins,
-            executables: file.executables,
-            instances: file.instances,
-        })
+        ConfigFile::deserialize(deserializer)?
+            .into_config(&self.home)
+            .map_err(de::Error::custom)
     }
 }
 
@@ -176,8 +235,10 @@ mod tests {
             .unwrap()
     }
 
-    fn check(text: &str) -> Result<(), ConfigError> {
-        toml::from_str::<ConfigFile>(text).unwrap().check()
+    fn check(text: &str) -> Result<Config, ConfigError> {
+        toml::from_str::<ConfigFile>(text)
+            .unwrap()
+            .into_config(Path::new("/home/nobody"))
     }
 
     #[test]
@@ -195,34 +256,11 @@ mod tests {
             ["Segoe UI", "MS Shell Dlg", "MS Shell Dlg 2"]
         );
 
-        let notes = &config.plugins["notes"];
-        assert_eq!(notes.tree, Path::new("/home/user/mo2-plugins/notes"));
-        assert_eq!(
-            notes.seeds.profile[Path::new("notes_style.css")],
-            Path::new("/home/user/mo2-seeds/notes_style.css")
-        );
-
-        let loot = &config.executables["LOOT"];
-        assert_eq!(loot.arguments, ["--game={game_name}", "--game-path={game}"]);
-        assert!(loot.toolbar);
-        assert!(loot.own_icon);
-        assert_eq!(loot.working_directory, None);
-        assert_eq!(
-            config.executables["SKSE"].steam_app_id,
-            Some(AppId(489_830))
-        );
-        assert_eq!(
-            config.executables["Bethini Pie"].tree.as_deref(),
-            Some(Path::new("/opt/bethini-pie"))
-        );
-
         let skyrim = &config.instances["skyrimspecialedition"];
         assert!(skyrim.enable);
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id, AppId(489_830));
-        assert_eq!(skyrim.plugins, ["notes"]);
-        assert_eq!(skyrim.executables, ["LOOT", "SKSE", "Bethini Pie"]);
         assert_eq!(
             skyrim.seeds.prefix[Path::new("users/steamuser/AppData/Local/LOOT/settings.toml")],
             Path::new("/home/user/mo2-seeds/loot-settings.toml")
@@ -230,6 +268,33 @@ mod tests {
         assert_eq!(
             skyrim.seeds.profile[Path::new("SkyrimCustom.ini")],
             Path::new("/home/user/mo2-seeds/SkyrimCustom.ini")
+        );
+
+        let notes = &skyrim.plugins[0];
+        assert_eq!(notes.key, "notes");
+        let notes = &notes.value;
+        assert_eq!(notes.tree, Path::new("/home/user/mo2-plugins/notes"));
+        assert_eq!(
+            notes.seeds.profile[Path::new("notes_style.css")],
+            Path::new("/home/user/mo2-seeds/notes_style.css")
+        );
+
+        let [loot, skse, bethini] = &skyrim.executables[..] else {
+            panic!("expected three executables");
+        };
+        assert_eq!(
+            [&loot.key, &skse.key, &bethini.key].map(AsRef::as_ref),
+            ["LOOT", "SKSE", "Bethini Pie"]
+        );
+        let loot = &loot.value;
+        assert_eq!(loot.arguments, ["--game={game_name}", "--game-path={game}"]);
+        assert!(loot.toolbar);
+        assert!(loot.own_icon);
+        assert_eq!(loot.working_directory, None);
+        assert_eq!(skse.value.steam_app_id, Some(AppId(489_830)));
+        assert_eq!(
+            bethini.value.tree.as_deref(),
+            Some(Path::new("/opt/bethini-pie"))
         );
     }
 

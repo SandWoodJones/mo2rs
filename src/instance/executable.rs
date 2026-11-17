@@ -7,7 +7,7 @@ use serde_inline_default::serde_inline_default;
 
 use crate::{files::PathExt, steam::AppId};
 
-use super::{ini::ModOrganizerIni, run_menu::entry::RunMenuEntry};
+use super::{ini::IniValue, run_menu::entry::RunMenuEntry};
 
 #[derive(Debug, thiserror::Error)]
 #[error("executable title {0:?} isn't a single directory name")]
@@ -157,26 +157,26 @@ impl Executable {
             .collect();
 
         RunMenuEntry::from([
-            ("arguments", ModOrganizerIni::escape(&arguments.join(" "))),
+            ("arguments", IniValue::from(arguments.join(" "))),
             (
                 "binary",
-                ModOrganizerIni::escape(&placeholders.path(&self.binary, tree_dir.as_deref())),
+                IniValue::from(placeholders.path(&self.binary, tree_dir.as_deref())),
             ),
-            ("hide", self.hide.to_string()),
-            ("ownicon", self.own_icon.to_string()),
+            ("hide", IniValue::from(self.hide.to_string())),
+            ("ownicon", IniValue::from(self.own_icon.to_string())),
             (
                 "steamAppID",
-                self.steam_app_id
-                    .map(|id| id.to_string())
-                    .unwrap_or_default(), // empty when the program gets no app id.
+                IniValue::from(
+                    self.steam_app_id
+                        .map(|id| id.to_string())
+                        .unwrap_or_default(),
+                ), // empty when the program gets no app id.
             ),
-            ("title", ModOrganizerIni::escape(&title.0)),
-            ("toolbar", self.toolbar.to_string()),
+            ("title", IniValue::from(title.as_ref())),
+            ("toolbar", IniValue::from(self.toolbar.to_string())),
             (
                 "workingDirectory",
-                ModOrganizerIni::escape(
-                    &placeholders.path(&working_directory, tree_dir.as_deref()),
-                ),
+                IniValue::from(placeholders.path(&working_directory, tree_dir.as_deref())),
             ),
         ])
     }

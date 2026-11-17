@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer};
 
 use super::instance::executable::{Executable, ExecutableTitle};
 use super::instance::{
-    Instance, Listed, plugin::Plugin, prefix::Prefix, release::Release, seeds::Seeds,
+    Instance, Keyed, plugin::Plugin, prefix::Prefix, release::Release, seeds::Seeds,
 };
 use super::steam::{AppId, Steam};
 
@@ -87,11 +87,11 @@ impl InstanceFile {
         keys: Vec<K>,
         catalog: &BTreeMap<K, V>,
         undefined: impl Fn(K) -> ConfigError,
-    ) -> Result<Vec<Listed<K, V>>, ConfigError> {
+    ) -> Result<Vec<Keyed<K, V>>, ConfigError> {
         keys.into_iter()
             // a key the catalog has becomes its entry, one it lacks becomes an error.
             .map(|key| match catalog.get(&key) {
-                Some(value) => Ok(Listed {
+                Some(value) => Ok(Keyed {
                     key,
                     value: value.clone(),
                 }),

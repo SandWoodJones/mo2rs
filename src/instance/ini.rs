@@ -1,10 +1,56 @@
 use std::fmt::{self, Display, Formatter};
-use std::{io, path::Path, str::FromStr};
+use std::{borrow::Borrow, io, path::Path, str::FromStr};
 
 use color_eyre::eyre::{self, Context};
 use ini::Ini;
 
-use super::run_menu::RunMenu;
+use super::{Keyed, run_menu::RunMenu};
+
+/// A value in `ModOrganizer.ini`, escaped the way Qt writes it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct IniValue(String);
+
+impl From<&str> for IniValue {
+    fn from(value: &str) -> Self {
+        let escaped: String = value
+            .encode_utf16() // Qt escapes non-ASCII one UTF-16 unit at a time, as `\x` and four hex digits.
+            // turns each unit back into a character.
+            .map(|unit| match char::from_u32(u32::from(unit)) {
+                Some(character @ ('\\' | '"')) => format!("\\{character}"),
+                Some(character) if character.is_ascii() => character.to_string(),
+                _ => format!("\\x{unit:04x}"),
+            })
+            .collect();
+
+        // Qt quotes values it would otherwise trim or split into a list.
+        if escaped.trim() != escaped || escaped.contains([';', ',']) {
+            Self(format!("\"{escaped}\""))
+        } else {
+            Self(escaped)
+        }
+    }
+}
+
+impl From<String> for IniValue {
+    fn from(value: String) -> Self {
+        Self::from(value.as_str())
+    }
+}
+
+impl AsRef<str> for IniValue {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<str> for IniValue {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The keys and values of one `ModOrganizer.ini` section.
+pub type IniSection = Vec<Keyed<String, IniValue>>;
 
 /// An instance's `ModOrganizer.ini`.
 pub struct ModOrganizerIni(Ini);
@@ -19,10 +65,10 @@ impl ModOrganizerIni {
 
         let mut ini = Ini::new();
         ini.with_section(Some("General"))
-            .set("gameName", Self::escape(game_name))
-            .set("gamePath", Self::escape(&game_path))
+            .set("gameName", IniValue::from(game_name).0)
+            .set("gamePath", IniValue::from(game_path.as_str()).0)
             .set("game_edition", "Steam")
-            .set("version", Self::escape(version))
+            .set("version", IniValue::from(version).0)
             .set("first_start", "false"); // skips MO2's first-run wizard.
         ini.with_section(Some(RunMenu::SECTION)).set("size", "0");
         ini.with_section(Some("DialogChoices"))
@@ -43,31 +89,30 @@ impl ModOrganizerIni {
         fs_err::write(path, self.to_string())
     }
 
-    /// Returns the section called `name`, adding it empty if it's missing.
-    pub fn section(&mut self, name: &str) -> &mut ini::Properties {
+    /// Returns the keys and values in the `name` section, or an empty `Vec` if it's missing.
+    pub fn section(&self, name: &str) -> IniSection {
         self.0
-            .entry(Some(name.to_string()))
-            .or_insert_with(ini::Properties::new)
+            .section(Some(name))
+            .into_iter()
+            .flatten()
+            .map(|(key, value)| Keyed {
+                key: key.to_string(),
+                value: IniValue(value.to_string()),
+            })
+            .collect()
     }
 
-    /// Escapes `value` for `ModOrganizer.ini`.
-    pub fn escape(value: &str) -> String {
-        let escaped: String = value
-            .encode_utf16() // Qt escapes non-ASCII one UTF-16 unit at a time, as `\x` and four hex digits.
-            // turns each unit back into a character.
-            .map(|unit| match char::from_u32(u32::from(unit)) {
-                Some(character @ ('\\' | '"')) => format!("\\{character}"),
-                Some(character) if character.is_ascii() => character.to_string(),
-                _ => format!("\\x{unit:04x}"),
-            })
-            .collect();
-
-        // Qt quotes values it would otherwise trim or split into a list.
-        if escaped.trim() != escaped || escaped.contains([';', ',']) {
-            format!("\"{escaped}\"")
-        } else {
-            escaped
+    /// Replaces the `name` section with `new`.
+    pub fn set_section(&mut self, name: &str, new: IniSection) {
+        let mut section = ini::Properties::new();
+        for Keyed { key, value } in new {
+            section.append(key, value.0);
         }
+
+        *self
+            .0
+            .entry(Some(name.to_string()))
+            .or_insert_with(ini::Properties::new) = section; // adds the section if it's missing, then replaces what it holds.
     }
 }
 
@@ -137,10 +182,10 @@ mod tests {
     #[test]
     fn escaping_follows_qt() {
         assert_eq!(
-            ModOrganizerIni::escape(r#"-D:"C:\Data""#),
+            IniValue::from(r#"-D:"C:\Data""#).as_ref(),
             r#"-D:\"C:\\Data\""#
         );
-        assert_eq!(ModOrganizerIni::escape("a, b"), r#""a, b""#);
-        assert_eq!(ModOrganizerIni::escape("Café"), r"Caf\x00e9");
+        assert_eq!(IniValue::from("a, b").as_ref(), r#""a, b""#);
+        assert_eq!(IniValue::from("Café").as_ref(), r"Caf\x00e9");
     }
 }

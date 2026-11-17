@@ -5,7 +5,8 @@ use std::path::Path;
 
 use color_eyre::eyre;
 
-use super::{Instance, executable::ExecutableTitle, ini::ModOrganizerIni};
+use super::ini::{IniSection, IniValue, ModOrganizerIni};
+use super::{Instance, Keyed, executable::ExecutableTitle};
 
 use entry::RunMenuEntry;
 
@@ -22,9 +23,9 @@ impl RunMenu {
     /// Puts `declared` in place of the entries an earlier sync declared, keeping the user's own.
     pub fn merge(&mut self, declared: Vec<RunMenuEntry>, previous: &BTreeSet<ExecutableTitle>) {
         // menu stores titles escaped, so the earlier sync's titles are escaped to match.
-        let previous: BTreeSet<String> = previous
+        let previous: BTreeSet<IniValue> = previous
             .iter()
-            .map(|title| ModOrganizerIni::escape(title.as_ref()))
+            .map(|title| IniValue::from(title.as_ref()))
             .collect();
         let mut declared: BTreeMap<String, RunMenuEntry> = declared
             .into_iter()
@@ -66,10 +67,10 @@ impl RunMenu {
 
         // a missing section reads as an empty menu.
         let section = ini.section(Self::SECTION);
-        let mut menu = Self::from(&*section); // lends `section` out read-only.
+        let mut menu = Self::from(&section);
         menu.merge(declared, previous);
-        let merged = ini::Properties::from(&menu);
-        if merged == *section {
+        let merged = IniSection::from(&menu);
+        if merged == section {
             return Ok(());
         }
 
@@ -78,7 +79,7 @@ impl RunMenu {
             !Instance::mod_organizer_running()?,
             "Mod Organizer is running. Close it, then re-run."
         );
-        *section = merged;
+        ini.set_section(Self::SECTION, merged);
 
         tracing::info!("writing the run menu into {}", path.display());
         ini.save(path)?;
@@ -86,10 +87,10 @@ impl RunMenu {
     }
 }
 
-impl From<&ini::Properties> for RunMenu {
-    fn from(section: &ini::Properties) -> Self {
+impl From<&IniSection> for RunMenu {
+    fn from(section: &IniSection) -> Self {
         let mut entries: BTreeMap<usize, RunMenuEntry> = BTreeMap::new();
-        for (key, value) in section {
+        for Keyed { key, value } in section {
             // picks out entry keys like `3\binary`, skipping `size`.
             if let Some((index, key)) = key.split_once('\\')
                 && let Ok(index) = index.parse()
@@ -97,7 +98,7 @@ impl From<&ini::Properties> for RunMenu {
                 entries
                     .entry(index)
                     .or_default() // starts the entry at the first key with this index.
-                    .insert(key, value);
+                    .insert(key, value.clone());
             }
         }
 
@@ -107,14 +108,20 @@ impl From<&ini::Properties> for RunMenu {
     }
 }
 
-impl From<&RunMenu> for ini::Properties {
+// turns the menu back into the keys and values of its section.
+impl From<&RunMenu> for IniSection {
     fn from(menu: &RunMenu) -> Self {
-        let mut section = Self::new();
-        section.insert("size", menu.entries.len().to_string());
+        let mut section = vec![Keyed {
+            key: "size".to_string(),
+            value: IniValue::from(menu.entries.len().to_string()),
+        }];
         // Qt numbers array entries, starting from 1.
         for (index, entry) in (1..).zip(&menu.entries) {
             for (key, value) in entry {
-                section.insert(format!("{index}\\{key}"), value);
+                section.push(Keyed {
+                    key: format!("{index}\\{key}"),
+                    value: value.clone(),
+                });
             }
         }
 
@@ -149,15 +156,15 @@ mod tests {
         2\workingDirectory=Z:/opt/loot
     "#};
 
-    fn parsed() -> (ini::Properties, RunMenu) {
-        let mut ini: ModOrganizerIni = SECTION.parse().unwrap();
-        let section = ini.section(RunMenu::SECTION).clone();
+    fn parsed() -> (IniSection, RunMenu) {
+        let ini: ModOrganizerIni = SECTION.parse().unwrap();
+        let section = ini.section(RunMenu::SECTION);
         let menu = RunMenu::from(&section);
         (section, menu)
     }
 
     fn entry(title: &str) -> RunMenuEntry {
-        RunMenuEntry::from([("title", title.to_string())])
+        RunMenuEntry::from([("title", IniValue::from(title))])
     }
 
     fn titles(menu: &RunMenu) -> Vec<&str> {
@@ -167,7 +174,7 @@ mod tests {
     #[test]
     fn an_untouched_menu_is_written_back_unchanged() {
         let (section, menu) = parsed();
-        assert_eq!(ini::Properties::from(&menu), section);
+        assert_eq!(IniSection::from(&menu), section);
     }
 
     #[test]

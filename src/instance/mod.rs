@@ -27,8 +27,9 @@ use seeds::Seeds;
 use state::{State, StateInputs};
 use tools::ToolTrees;
 
-/// A catalog entry an instance lists, with the key it lists it by.
-pub struct Listed<K, V> {
+/// A value with the key it is found under.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Keyed<K, V> {
     pub key: K,
     pub value: V,
 }
@@ -40,8 +41,8 @@ pub struct Instance {
     pub dir: PathBuf,
     pub app_id: AppId,
     pub tricks: Vec<String>,
-    pub plugins: Vec<Listed<String, Plugin>>,
-    pub executables: Vec<Listed<ExecutableTitle, Executable>>,
+    pub plugins: Vec<Keyed<String, Plugin>>,
+    pub executables: Vec<Keyed<ExecutableTitle, Executable>>,
     pub seeds: Seeds,
 }
 

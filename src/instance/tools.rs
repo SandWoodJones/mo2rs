@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::PathExt;
 
-use super::Listed;
+use super::Keyed;
 use super::executable::{Executable, ExecutableTitle};
 
 /// An instance's executable trees, keyed by title.
@@ -15,7 +15,7 @@ pub struct ToolTrees(BTreeMap<ExecutableTitle, PathBuf>);
 
 impl ToolTrees {
     /// The trees of `executables`, keyed by title.
-    pub fn new(executables: &[Listed<ExecutableTitle, Executable>]) -> Self {
+    pub fn new(executables: &[Keyed<ExecutableTitle, Executable>]) -> Self {
         Self(
             executables
                 .iter()
@@ -74,9 +74,9 @@ mod tests {
         "#})
         .unwrap();
 
-        let executables: Vec<Listed<ExecutableTitle, Executable>> = executables
+        let executables: Vec<Keyed<ExecutableTitle, Executable>> = executables
             .into_iter()
-            .map(|(key, value)| Listed { key, value })
+            .map(|(key, value)| Keyed { key, value })
             .collect();
 
         let trees = ToolTrees::new(&executables);

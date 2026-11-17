@@ -163,6 +163,8 @@ impl<'de> DeserializeSeed<'de> for ConfigDefaults {
 mod tests {
     use std::path::Path;
 
+    use crate::steam::AppId;
+
     use super::*;
 
     fn parse(text: &str, home: &str) -> Config {
@@ -205,7 +207,10 @@ mod tests {
         assert!(loot.toolbar);
         assert!(loot.own_icon);
         assert_eq!(loot.working_directory, None);
-        assert_eq!(config.executables["SKSE"].steam_app_id, Some(489_830));
+        assert_eq!(
+            config.executables["SKSE"].steam_app_id,
+            Some(AppId(489_830))
+        );
         assert_eq!(
             config.executables["Bethini Pie"].tree.as_deref(),
             Some(Path::new("/opt/bethini-pie"))
@@ -215,7 +220,7 @@ mod tests {
         assert!(skyrim.enable);
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
-        assert_eq!(skyrim.app_id, 489_830);
+        assert_eq!(skyrim.app_id, AppId(489_830));
         assert_eq!(skyrim.plugins, ["notes"]);
         assert_eq!(skyrim.executables, ["LOOT", "SKSE", "Bethini Pie"]);
         assert_eq!(

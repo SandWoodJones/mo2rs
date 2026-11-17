@@ -17,7 +17,7 @@ use ini::ModOrganizerIni;
 use serde::Deserialize;
 
 use crate::files::PathExt;
-use crate::steam::{Steam, game::Game, protontricks::Protontricks};
+use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks};
 
 use executable::{Executable, ExecutablePlaceholders};
 use plugin::Plugin;
@@ -35,7 +35,7 @@ pub struct Instance {
     pub enable: bool,
     pub game_name: String,
     pub dir: PathBuf,
-    pub app_id: u32,
+    pub app_id: AppId,
     #[serde(default)]
     pub tricks: Vec<String>,
     #[serde(default)]

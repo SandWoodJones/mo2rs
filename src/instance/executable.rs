@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_inline_default::serde_inline_default;
 
+use crate::steam::AppId;
+
 use super::{ini::ModOrganizerIni, run_menu::entry::RunMenuEntry};
 
 /// The values `{game}`, `{instance}` and `{game_name}` expand to in an executable.
@@ -63,7 +65,7 @@ pub struct Executable {
     pub own_icon: bool,
     #[serde(default)]
     pub hide: bool,
-    pub steam_app_id: Option<u32>,
+    pub steam_app_id: Option<AppId>,
 }
 
 impl Executable {

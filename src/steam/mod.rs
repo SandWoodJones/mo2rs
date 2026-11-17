@@ -1,6 +1,7 @@
 pub mod game;
 pub mod protontricks;
 
+use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -143,6 +144,17 @@ impl FromStr for SteamConnectionLog {
         });
 
         Ok(Self { last })
+    }
+}
+
+/// The number Steam uses as the identifier for a game or program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+// read from `config.toml` as a plain integer
+pub struct AppId(pub u32);
+
+impl Display for AppId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 

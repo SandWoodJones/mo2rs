@@ -2,9 +2,11 @@ use std::{env, path::Path, process::Command};
 
 use color_eyre::eyre::{self, Context};
 
+use super::AppId;
+
 /// The protontricks commands `mo2 sync` runs in one game's Proton prefix.
 pub struct Protontricks {
-    pub app_id: u32,
+    pub app_id: AppId,
 }
 
 impl Protontricks {

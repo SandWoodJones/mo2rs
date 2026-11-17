@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, iter};
 use serde::Deserialize;
 use serde_inline_default::serde_inline_default;
 
-use super::run_menu::RunMenu;
+use super::ini::ModOrganizerIni;
 
 /// The values `{game}`, `{instance}` and `{game_name}` expand to in an executable.
 pub struct ExecutablePlaceholders {
@@ -114,10 +114,10 @@ impl Executable {
             .collect();
 
         [
-            ("arguments", RunMenu::escape(&arguments.join(" "))),
+            ("arguments", ModOrganizerIni::escape(&arguments.join(" "))),
             (
                 "binary",
-                RunMenu::escape(&placeholders.path(&self.binary, tree_dir.as_deref())),
+                ModOrganizerIni::escape(&placeholders.path(&self.binary, tree_dir.as_deref())),
             ),
             ("hide", self.hide.to_string()),
             ("ownicon", self.own_icon.to_string()),
@@ -127,11 +127,13 @@ impl Executable {
                     .map(|id| id.to_string())
                     .unwrap_or_default(), // empty when the program gets no app id.
             ),
-            ("title", RunMenu::escape(title)),
+            ("title", ModOrganizerIni::escape(title)),
             ("toolbar", self.toolbar.to_string()),
             (
                 "workingDirectory",
-                RunMenu::escape(&placeholders.path(&working_directory, tree_dir.as_deref())),
+                ModOrganizerIni::escape(
+                    &placeholders.path(&working_directory, tree_dir.as_deref()),
+                ),
             ),
         ]
         .into_iter()

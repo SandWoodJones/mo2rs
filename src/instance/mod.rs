@@ -227,14 +227,10 @@ impl Instance {
         prefix.install_fonts(game, prev_fonts.into_keys())?;
 
         // `seed_with` never overwrites, so MO2's own edits to its ini survive syncs.
-        let ini = ModOrganizerIni {
-            game_name: self.game_name.clone(),
-            game_dir: game.dir.clone(),
-            version: release.version.clone(),
-        };
+        let ini = ModOrganizerIni::new(&self.game_name, &game.dir, &release.version);
         self.dir
             .join(Release::MOD_ORGANIZER_INI)
-            .seed_with(|path| fs_err::write(path, ini.to_string()))?;
+            .seed_with(|path| ini.save(path))?;
 
         let app_data = game.local_app_data().join("ModOrganizer");
         Release::seed_nxm_handler_ini([&self.dir, &app_data])?;

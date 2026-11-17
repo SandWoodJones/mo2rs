@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use color_eyre::eyre::{self, Context};
-use ini::Ini;
+use color_eyre::eyre;
 
-use super::Instance;
+use super::{Instance, ini::ModOrganizerIni};
 
 /// The programs in Mod Organizer's run menu, as `ModOrganizer.ini` stores them.
 pub struct RunMenu {
@@ -16,30 +15,13 @@ impl RunMenu {
     /// The `ModOrganizer.ini` section holding the run menu.
     pub const SECTION: &str = "customExecutables";
 
-    /// Escapes `value` for `ModOrganizer.ini`.
-    pub fn escape(value: &str) -> String {
-        let escaped: String = value
-            .encode_utf16() // Qt escapes non-ASCII one UTF-16 unit at a time, as `\x` and four hex digits.
-            // turns each unit back into a character.
-            .map(|unit| match char::from_u32(u32::from(unit)) {
-                Some(character @ ('\\' | '"')) => format!("\\{character}"),
-                Some(character) if character.is_ascii() => character.to_string(),
-                _ => format!("\\x{unit:04x}"),
-            })
-            .collect();
-
-        // Qt quotes values it would otherwise trim or split into a list.
-        if escaped.trim() != escaped || escaped.contains([';', ',']) {
-            format!("\"{escaped}\"")
-        } else {
-            escaped
-        }
-    }
-
     /// Puts `declared` in place of the entries an earlier sync declared, keeping the user's own.
     pub fn merge(&mut self, declared: Vec<BTreeMap<String, String>>, previous: &BTreeSet<String>) {
         // menu stores titles escaped, so the earlier sync's titles are escaped to match.
-        let previous: BTreeSet<String> = previous.iter().map(|title| Self::escape(title)).collect();
+        let previous: BTreeSet<String> = previous
+            .iter()
+            .map(|title| ModOrganizerIni::escape(title))
+            .collect();
         let mut declared: BTreeMap<String, BTreeMap<String, String>> = declared
             .into_iter()
             .map(|entry| (entry.get("title").cloned().unwrap_or_default(), entry)) // pairs each entry with its title, or an empty one if it has none.
@@ -77,18 +59,10 @@ impl RunMenu {
         declared: Vec<BTreeMap<String, String>>,
         previous: &BTreeSet<String>,
     ) -> eyre::Result<()> {
-        let options = ini::ParseOption {
-            enabled_quote: false,
-            enabled_escape: false,
-            ..ini::ParseOption::default()
-        };
-        let mut ini = Ini::load_from_str_opt(&fs_err::read_to_string(path)?, options)
-            .wrap_err_with(|| format!("failed to parse {}", path.display()))?;
+        let mut ini = ModOrganizerIni::load(path)?;
 
         // a missing section reads as an empty menu.
-        let section = ini
-            .entry(Some(Self::SECTION.to_string()))
-            .or_insert_with(ini::Properties::new);
+        let section = ini.section(Self::SECTION);
         let mut menu = Self::from(&*section); // lends `section` out read-only.
         menu.merge(declared, previous);
         let merged = ini::Properties::from(&menu);
@@ -103,17 +77,8 @@ impl RunMenu {
         );
         *section = merged;
 
-        let mut text = Vec::new();
-        ini.write_to_opt(
-            &mut text,
-            ini::WriteOption {
-                escape_policy: ini::EscapePolicy::Nothing,
-                line_separator: ini::LineSeparator::CRLF,
-                ..ini::WriteOption::default()
-            },
-        )?;
         tracing::info!("writing the run menu into {}", path.display());
-        fs_err::write(path, text)?;
+        ini.save(path)?;
         Ok(())
     }
 }
@@ -157,7 +122,6 @@ impl From<&RunMenu> for ini::Properties {
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
-    use ini::Ini;
 
     use super::*;
 
@@ -183,13 +147,8 @@ mod tests {
     "#};
 
     fn parsed() -> (ini::Properties, RunMenu) {
-        let options = ini::ParseOption {
-            enabled_quote: false,
-            enabled_escape: false,
-            ..ini::ParseOption::default()
-        };
-        let ini = Ini::load_from_str_opt(SECTION, options).unwrap();
-        let section = ini.section(Some(RunMenu::SECTION)).unwrap().clone();
+        let mut ini: ModOrganizerIni = SECTION.parse().unwrap();
+        let section = ini.section(RunMenu::SECTION).clone();
         let menu = RunMenu::from(&section);
         (section, menu)
     }
@@ -224,12 +183,5 @@ mod tests {
         let (_, mut menu) = parsed();
         menu.merge(vec![], &BTreeSet::new());
         assert_eq!(titles(&menu), ["SKSE", "LOOT"]);
-    }
-
-    #[test]
-    fn escaping_follows_qt() {
-        assert_eq!(RunMenu::escape(r#"-D:"C:\Data""#), r#"-D:\"C:\\Data\""#);
-        assert_eq!(RunMenu::escape("a, b"), r#""a, b""#);
-        assert_eq!(RunMenu::escape("Café"), r"Caf\x00e9");
     }
 }

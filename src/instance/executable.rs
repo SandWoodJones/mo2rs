@@ -1,10 +1,10 @@
+use std::iter;
 use std::path::{Path, PathBuf};
-use std::{collections::BTreeMap, iter};
 
 use serde::Deserialize;
 use serde_inline_default::serde_inline_default;
 
-use super::ini::ModOrganizerIni;
+use super::{ini::ModOrganizerIni, run_menu::entry::RunMenuEntry};
 
 /// The values `{game}`, `{instance}` and `{game_name}` expand to in an executable.
 pub struct ExecutablePlaceholders {
@@ -81,11 +81,7 @@ impl Executable {
     }
 
     /// This program's run menu entry, titled `title`.
-    pub fn entry(
-        &self,
-        title: &str,
-        placeholders: &ExecutablePlaceholders,
-    ) -> BTreeMap<String, String> {
+    pub fn entry(&self, title: &str, placeholders: &ExecutablePlaceholders) -> RunMenuEntry {
         // falls back to `binary`'s parent directory, or none if `binary` has no parent.
         let working_directory = self.working_directory.clone().unwrap_or_else(|| {
             Path::new(&self.binary)
@@ -113,7 +109,7 @@ impl Executable {
             })
             .collect();
 
-        [
+        RunMenuEntry::from([
             ("arguments", ModOrganizerIni::escape(&arguments.join(" "))),
             (
                 "binary",
@@ -135,10 +131,7 @@ impl Executable {
                     &placeholders.path(&working_directory, tree_dir.as_deref()),
                 ),
             ),
-        ]
-        .into_iter()
-        .map(|(key, value)| (key.to_string(), value))
-        .collect()
+        ])
     }
 }
 
@@ -169,13 +162,15 @@ mod tests {
 
         let entry = loot.entry("LOOT", &placeholders());
         assert_eq!(
-            entry["arguments"],
-            r#"\"--game=Skyrim Special Edition\" \"--game-path=Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition\""#
+            entry.get("arguments"),
+            Some(
+                r#"\"--game=Skyrim Special Edition\" \"--game-path=Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition\""#
+            )
         );
-        assert_eq!(entry["binary"], "Z:/opt/loot/LOOT.exe");
-        assert_eq!(entry["workingDirectory"], "Z:/opt/loot");
-        assert_eq!(entry["steamAppID"], "");
-        assert_eq!(entry["toolbar"], "true");
+        assert_eq!(entry.get("binary"), Some("Z:/opt/loot/LOOT.exe"));
+        assert_eq!(entry.get("workingDirectory"), Some("Z:/opt/loot"));
+        assert_eq!(entry.get("steamAppID"), Some(""));
+        assert_eq!(entry.get("toolbar"), Some("true"));
     }
 
     #[test]
@@ -188,14 +183,16 @@ mod tests {
 
         let entry = skse.entry("SKSE", &placeholders());
         assert_eq!(
-            entry["binary"],
-            "Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition/skse64_loader.exe"
+            entry.get("binary"),
+            Some(
+                "Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition/skse64_loader.exe"
+            )
         );
         assert_eq!(
-            entry["workingDirectory"],
-            "Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition"
+            entry.get("workingDirectory"),
+            Some("Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition")
         );
-        assert_eq!(entry["steamAppID"], "489830");
+        assert_eq!(entry.get("steamAppID"), Some("489830"));
     }
 
     #[test]
@@ -208,12 +205,12 @@ mod tests {
 
         let entry = bethini.entry("Bethini Pie", &placeholders());
         assert_eq!(
-            entry["binary"],
-            "Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie/Bethini.exe"
+            entry.get("binary"),
+            Some("Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie/Bethini.exe")
         );
         assert_eq!(
-            entry["workingDirectory"],
-            "Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie"
+            entry.get("workingDirectory"),
+            Some("Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie")
         );
     }
 }

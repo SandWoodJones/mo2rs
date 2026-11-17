@@ -1,3 +1,5 @@
+pub mod entry;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -5,10 +7,12 @@ use color_eyre::eyre;
 
 use super::{Instance, ini::ModOrganizerIni};
 
+use entry::RunMenuEntry;
+
 /// The programs in Mod Organizer's run menu, as `ModOrganizer.ini` stores them.
 pub struct RunMenu {
     // each entry maps a key such as `binary` to its value, escaped as Qt writes it.
-    entries: Vec<BTreeMap<String, String>>,
+    entries: Vec<RunMenuEntry>,
 }
 
 impl RunMenu {
@@ -16,28 +20,27 @@ impl RunMenu {
     pub const SECTION: &str = "customExecutables";
 
     /// Puts `declared` in place of the entries an earlier sync declared, keeping the user's own.
-    pub fn merge(&mut self, declared: Vec<BTreeMap<String, String>>, previous: &BTreeSet<String>) {
+    pub fn merge(&mut self, declared: Vec<RunMenuEntry>, previous: &BTreeSet<String>) {
         // menu stores titles escaped, so the earlier sync's titles are escaped to match.
         let previous: BTreeSet<String> = previous
             .iter()
             .map(|title| ModOrganizerIni::escape(title))
             .collect();
-        let mut declared: BTreeMap<String, BTreeMap<String, String>> = declared
+        let mut declared: BTreeMap<String, RunMenuEntry> = declared
             .into_iter()
-            .map(|entry| (entry.get("title").cloned().unwrap_or_default(), entry)) // pairs each entry with its title, or an empty one if it has none.
+            .map(|entry| (entry.title().to_string(), entry)) // pairs each entry with its title, or an empty one if it has none.
             .collect();
 
         let mut merged = Vec::new();
         // goes through the menu in order, emptying it. Only new entries are left in `declared` after this loop.
         for entry in self.entries.drain(..) {
-            let title = entry.get("title").cloned().unwrap_or_default();
             // `remove` takes the declared entry out of `declared`.
-            if let Some(replacement) = declared.remove(&title) {
+            if let Some(replacement) = declared.remove(entry.title()) {
                 // a declared entry takes the place of the menu's entry with its title.
                 merged.push(replacement);
-            } else if previous.contains(&title) {
+            } else if previous.contains(entry.title()) {
                 // an earlier sync declared this entry but it's not present in the current config anymore.
-                tracing::info!("removing executable {title}");
+                tracing::info!("removing executable {}", entry.title());
             } else {
                 // the user added this entry in MO2.
                 merged.push(entry);
@@ -56,7 +59,7 @@ impl RunMenu {
     /// Puts `declared` into the run menu of the `ModOrganizer.ini` at `path`.
     pub fn update(
         path: &Path,
-        declared: Vec<BTreeMap<String, String>>,
+        declared: Vec<RunMenuEntry>,
         previous: &BTreeSet<String>,
     ) -> eyre::Result<()> {
         let mut ini = ModOrganizerIni::load(path)?;
@@ -85,7 +88,7 @@ impl RunMenu {
 
 impl From<&ini::Properties> for RunMenu {
     fn from(section: &ini::Properties) -> Self {
-        let mut entries: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
+        let mut entries: BTreeMap<usize, RunMenuEntry> = BTreeMap::new();
         for (key, value) in section {
             // picks out entry keys like `3\binary`, skipping `size`.
             if let Some((index, key)) = key.split_once('\\')
@@ -94,7 +97,7 @@ impl From<&ini::Properties> for RunMenu {
                 entries
                     .entry(index)
                     .or_default() // starts the entry at the first key with this index.
-                    .insert(key.to_string(), value.to_string());
+                    .insert(key, value);
             }
         }
 
@@ -153,15 +156,12 @@ mod tests {
         (section, menu)
     }
 
-    fn entry(title: &str) -> BTreeMap<String, String> {
-        BTreeMap::from([("title".to_string(), title.to_string())])
+    fn entry(title: &str) -> RunMenuEntry {
+        RunMenuEntry::from([("title", title.to_string())])
     }
 
     fn titles(menu: &RunMenu) -> Vec<&str> {
-        menu.entries
-            .iter()
-            .map(|entry| entry["title"].as_str())
-            .collect()
+        menu.entries.iter().map(RunMenuEntry::title).collect()
     }
 
     #[test]

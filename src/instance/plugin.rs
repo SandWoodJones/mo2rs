@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, io};
 
 use serde::Deserialize;
 
-use crate::files::PathExt;
+use crate::files::{FileName, PathExt};
 
 use super::seeds::Seeds;
 
@@ -18,9 +18,9 @@ pub struct Plugin {
 
 impl Plugin {
     /// The names of the files and directories at the top of this plugin's tree.
-    pub fn entries(&self) -> io::Result<BTreeSet<PathBuf>> {
+    pub fn entries(&self) -> io::Result<BTreeSet<FileName>> {
         fs_err::read_dir(&self.tree)?
-            .map(|entry| entry.map(|entry| PathBuf::from(entry.file_name()))) // turns each `Ok` entry into its name. `Err`s pass through.
+            .map(|entry| entry.map(|entry| FileName::from(&entry))) // turns each `Ok` entry into its name. `Err`s pass through.
             .collect() // stops at the first `Err`.
     }
 
@@ -39,8 +39,8 @@ impl Plugin {
     /// Removes the entries of `plugins_dir` named in `previous` but not in `current`.
     pub fn remove_stale(
         plugins_dir: &Path,
-        previous: impl IntoIterator<Item = PathBuf>,
-        current: &BTreeSet<PathBuf>,
+        previous: impl IntoIterator<Item = FileName>,
+        current: &BTreeSet<FileName>,
     ) -> io::Result<()> {
         for name in previous.into_iter().filter(|name| !current.contains(name)) {
             let path = plugins_dir.join(name);

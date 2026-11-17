@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use indoc::indoc;
 use serde::Deserialize;
 
-use crate::files::{PathExt, links::Links};
+use crate::files::{FileName, PathExt, links::Links};
 
 /// The Mod Organizer build every instance is installed from.
 #[derive(Deserialize)]
@@ -50,27 +50,33 @@ impl Release {
     pub fn link_release(
         &self,
         dir: &Path,
-        previous: BTreeSet<PathBuf>,
-    ) -> io::Result<BTreeSet<PathBuf>> {
+        previous: BTreeSet<FileName>,
+    ) -> io::Result<BTreeSet<FileName>> {
         tracing::info!("linking Mod Organizer {}", self.version);
         fs_err::create_dir_all(dir)?;
 
         let mut targets = BTreeMap::new();
         for entry in fs_err::read_dir(&self.tree)? {
-            let source = entry?.path();
-            let Some(name) = source.file_name() else {
-                continue;
-            };
+            let entry = entry?;
+            let source = entry.path();
+            let name = FileName::from(&entry);
 
             // `sync` seeds these itself after linking.
-            if Self::SEEDED.iter().any(|seeded| name == *seeded) {
+            if Self::SEEDED
+                .iter()
+                .any(|seeded| name.as_ref() == Path::new(seeded))
+            {
                 continue;
             }
+
             // a link into a read-only tree can't be written through so the file is copied.
-            if Self::COPIED.iter().any(|copied| name == *copied) {
+            if Self::COPIED
+                .iter()
+                .any(|copied| name.as_ref() == Path::new(copied))
+            {
                 source.copy_writable(&dir.join(name))?;
             } else {
-                targets.insert(PathBuf::from(name), source);
+                targets.insert(name, source);
             }
         }
 

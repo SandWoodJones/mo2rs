@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use color_eyre::eyre::{self, Context};
 use serde::{Deserialize, Serialize};
 
+use crate::files::FileName;
+
 use super::{executable::ExecutableTitle, tools::ToolTrees};
 
 /// The configuration `mo2 sync` installs an instance from.
@@ -34,9 +36,9 @@ pub struct State {
 
     // the next sync removes the entries listed here that are no longer in the configuration.
     /// Release entries linked into the instance's directory.
-    pub linked: BTreeSet<PathBuf>,
+    pub linked: BTreeSet<FileName>,
     /// Plugin entries copied into the instance's `plugins` directory.
-    pub plugins: BTreeSet<PathBuf>,
+    pub plugins: BTreeSet<FileName>,
     /// Executable titles added to the instance's run menu.
     pub executables: BTreeSet<ExecutableTitle>,
 }

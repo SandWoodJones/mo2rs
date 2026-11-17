@@ -3,7 +3,43 @@ pub mod links;
 use std::path::{Path, PathBuf};
 use std::{io, os::unix::fs::PermissionsExt};
 
-/// Filesystem operations `sync` and `teardown` run on paths.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, thiserror::Error)]
+#[error("{} isn't a single file name", .0.display())]
+pub struct FileNameError(pub PathBuf);
+
+/// The name of one entry in a directory, which can't lead out of it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "PathBuf")]
+pub struct FileName(PathBuf);
+
+impl TryFrom<PathBuf> for FileName {
+    type Error = FileNameError;
+
+    fn try_from(name: PathBuf) -> Result<Self, Self::Error> {
+        if name.is_file_name() {
+            Ok(Self(name))
+        } else {
+            Err(FileNameError(name))
+        }
+    }
+}
+
+// a name read from a directory is always a single file name.
+impl From<&fs_err::DirEntry> for FileName {
+    fn from(entry: &fs_err::DirEntry) -> Self {
+        Self(PathBuf::from(entry.file_name()))
+    }
+}
+
+impl AsRef<Path> for FileName {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// Operations `mo2` runs on paths.
 pub trait PathExt {
     /// Lists this directory's entries in name order, or none if it doesn't exist.
     fn entries(&self) -> io::Result<Vec<PathBuf>>;
@@ -13,6 +49,8 @@ pub trait PathExt {
     fn copy_writable(&self, destination: &Path) -> io::Result<()>;
     /// Creates this path with `create` unless something is already there.
     fn seed_with(&self, create: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()>;
+    /// Whether this path is a single file name.
+    fn is_file_name(&self) -> bool;
 }
 
 impl PathExt for Path {
@@ -71,5 +109,22 @@ impl PathExt for Path {
         self.parent()
             .map_or(Ok(()), fs_err::create_dir_all) // creates the parent directories, or is `Ok` if `self` has no parent.
             .and_then(|()| create(self)) // creates only if the directories were created.
+    }
+
+    fn is_file_name(&self) -> bool {
+        self.file_name() == Some(self.as_os_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_name_must_be_one_entry() {
+        for name in ["", ".", "..", "/home/user", "../mods", "a/b"] {
+            assert!(FileName::try_from(PathBuf::from(name)).is_err());
+        }
+        assert!(FileName::try_from(PathBuf::from(r"a\b")).is_ok());
     }
 }

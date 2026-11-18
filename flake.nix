@@ -8,6 +8,7 @@
       url = "github:nix-community/fenix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    crane.url = "github:ipetkov/crane";
   };
 
   outputs =
@@ -23,21 +24,38 @@
         {
           pkgs,
           system,
+          lib,
           ...
         }:
+        let
+          toolchain = inputs.fenix.packages.${system}.fromToolchainFile {
+            file = ./rust-toolchain.toml;
+            sha256 = "sha256-+xUr6Al1wZSqX8aEsq7DpuFOK4Ve/i+qTl+K5uWQ9GM=";
+          };
+          craneLib = (inputs.crane.mkLib pkgs).overrideToolchain toolchain;
+        in
         {
+          packages.default = craneLib.buildPackage {
+            src = craneLib.cleanCargoSource ./.;
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            postInstall = ''
+              wrapProgram $out/bin/mo2 --prefix PATH : ${
+                with pkgs;
+                lib.makeBinPath [
+                  protontricks
+                  procps
+                  xvfb-run
+                ]
+              }
+            '';
+            meta.mainProgram = "mo2";
+          };
+
           devShells.default =
             pkgs.mkShell.override { stdenv = pkgs.stdenvAdapters.useMoldLinker pkgs.stdenv; }
               {
                 packages = [
-                  (inputs.fenix.packages.${system}.stable.withComponents [
-                    "cargo"
-                    "clippy"
-                    "rust-analyzer"
-                    "rust-src"
-                    "rustc"
-                    "rustfmt"
-                  ])
+                  toolchain
                   pkgs.tombi
                 ];
               };

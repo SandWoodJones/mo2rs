@@ -22,9 +22,8 @@ impl ToolTrees {
                 .filter_map(|executable| {
                     executable
                         .value
-                        .tree
-                        .clone()
-                        .map(|tree| (executable.key.clone(), tree)) // skips executables without a tree.
+                        .tree()
+                        .map(|tree| (executable.key.clone(), tree.to_path_buf())) // skips executables without a tree.
                 })
                 .collect(),
         )

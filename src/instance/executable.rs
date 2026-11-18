@@ -90,24 +90,37 @@ impl ExecutablePlaceholders {
     }
 }
 
-/// A program added to Mod Organizer's run menu in the instances that list it.
+#[derive(Debug, thiserror::Error)]
+pub enum ExecutableError {
+    #[error("uses {{tree}} but has no tree")]
+    UndefinedTree,
+    #[error("uses {{{0}}}, which isn't a placeholder")]
+    UnknownPlaceholder(String),
+}
+
+/// `[executables.<title>]` as written in `config.toml`.
 #[serde_inline_default]
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Executable {
-    pub tree: Option<PathBuf>,
-    pub binary: String,
+struct ExecutableFile {
+    tree: Option<PathBuf>,
+    binary: String,
     #[serde(default)]
-    pub arguments: Vec<String>,
-    pub working_directory: Option<String>,
+    arguments: Vec<String>,
+    working_directory: Option<String>,
     #[serde(default)]
-    pub toolbar: bool,
+    toolbar: bool,
     #[serde_inline_default(true)]
-    pub own_icon: bool,
+    own_icon: bool,
     #[serde(default)]
-    pub hide: bool,
-    pub steam_app_id: Option<AppId>,
+    hide: bool,
+    steam_app_id: Option<AppId>,
 }
+
+/// A program added to Mod Organizer's run menu in the instances that list it.
+#[derive(Clone, Deserialize)]
+#[serde(try_from = "ExecutableFile")]
+pub struct Executable(ExecutableFile);
 
 impl Executable {
     /// The directory under `instance_dir` that a program's tree is copied into.
@@ -115,12 +128,9 @@ impl Executable {
         instance_dir.join("tools").join(&title.0)
     }
 
-    /// Whether `{tree}` appears in this program's binary, arguments or working directory.
-    pub fn uses_tree(&self) -> bool {
-        iter::once(&self.binary)
-            .chain(&self.arguments)
-            .chain(&self.working_directory)
-            .any(|value| value.contains("{tree}"))
+    /// The program's files copied into each instance's `tools/<title>` directory, if it has any.
+    pub fn tree(&self) -> Option<&Path> {
+        self.0.tree.as_deref()
     }
 
     /// This program's run menu entry, titled `title`.
@@ -130,19 +140,21 @@ impl Executable {
         placeholders: &ExecutablePlaceholders,
     ) -> RunMenuEntry {
         // falls back to `binary`'s parent directory, or none if `binary` has no parent.
-        let working_directory = self.working_directory.clone().unwrap_or_else(|| {
-            Path::new(&self.binary)
+        let working_directory = self.0.working_directory.clone().unwrap_or_else(|| {
+            Path::new(&self.0.binary)
                 .parent()
                 .map(|parent| parent.display().to_string())
                 .unwrap_or_default()
         });
 
         let tree_dir = self
+            .0
             .tree
             .as_ref()
             .map(|_| Self::tree_dir(&placeholders.instance_dir, title));
 
         let arguments: Vec<String> = self
+            .0
             .arguments
             .iter()
             .map(|argument| placeholders.expand(argument, tree_dir.as_deref()))
@@ -160,25 +172,50 @@ impl Executable {
             ("arguments", IniValue::from(arguments.join(" "))),
             (
                 "binary",
-                IniValue::from(placeholders.path(&self.binary, tree_dir.as_deref())),
+                IniValue::from(placeholders.path(&self.0.binary, tree_dir.as_deref())),
             ),
-            ("hide", IniValue::from(self.hide.to_string())),
-            ("ownicon", IniValue::from(self.own_icon.to_string())),
+            ("hide", IniValue::from(self.0.hide.to_string())),
+            ("ownicon", IniValue::from(self.0.own_icon.to_string())),
             (
                 "steamAppID",
                 IniValue::from(
-                    self.steam_app_id
+                    self.0
+                        .steam_app_id
                         .map(|id| id.to_string())
                         .unwrap_or_default(),
                 ), // empty when the program gets no app id.
             ),
             ("title", IniValue::from(title.as_ref())),
-            ("toolbar", IniValue::from(self.toolbar.to_string())),
+            ("toolbar", IniValue::from(self.0.toolbar.to_string())),
             (
                 "workingDirectory",
                 IniValue::from(placeholders.path(&working_directory, tree_dir.as_deref())),
             ),
         ])
+    }
+}
+
+impl TryFrom<ExecutableFile> for Executable {
+    type Error = ExecutableError;
+
+    fn try_from(file: ExecutableFile) -> Result<Self, Self::Error> {
+        // the name between the braces of each placeholder, like `game_name` in `--game={game_name}`.
+        let names = iter::once(&file.binary)
+            .chain(&file.arguments)
+            .chain(&file.working_directory)
+            .flat_map(|value| value.split('{').skip(1)) // splits each value at every `{`, keeping `<placeholder>}`.
+            .filter_map(|after| after.split_once('}')) // cuts each piece at the first `}`, skipping a `{` that is never closed.
+            .map(|(name, _)| name); // keeps the placeholder name before the `}`.
+
+        for name in names {
+            match name {
+                "tree" if file.tree.is_none() => return Err(ExecutableError::UndefinedTree),
+                "game" | "instance" | "game_name" | "tree" => {}
+                _ => return Err(ExecutableError::UnknownPlaceholder(name.to_string())),
+            }
+        }
+
+        Ok(Self(file))
     }
 }
 
@@ -262,6 +299,33 @@ mod tests {
             entry.get("workingDirectory"),
             Some("Z:/home/user/games/mo2/skyrim_se/tools/Bethini Pie")
         );
+    }
+
+    #[test]
+    fn a_tree_placeholder_without_a_tree_is_rejected() {
+        let bethini: ExecutableFile = toml::from_str(indoc! {r#"
+            binary = "{tree}/Bethini.exe"
+        "#})
+        .unwrap();
+
+        assert!(matches!(
+            Executable::try_from(bethini),
+            Err(ExecutableError::UndefinedTree)
+        ));
+    }
+
+    #[test]
+    fn an_unknown_placeholder_is_rejected() {
+        let loot: ExecutableFile = toml::from_str(indoc! {r#"
+            binary = "/opt/loot/LOOT.exe"
+            arguments = ["--game={gameName}"]
+        "#})
+        .unwrap();
+
+        assert!(matches!(
+            Executable::try_from(loot),
+            Err(ExecutableError::UnknownPlaceholder(_))
+        ));
     }
 
     #[test]

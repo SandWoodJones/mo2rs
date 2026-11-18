@@ -21,8 +21,6 @@ enum ConfigError {
         slug: String,
         title: ExecutableTitle,
     },
-    #[error("executable {title} uses {{tree}} but has no tree")]
-    UndefinedTree { title: ExecutableTitle },
     #[error("instance {slug} seeds {} from both {first} and {second}", .path.display())]
     SharedSeed {
         slug: String,
@@ -118,16 +116,8 @@ struct ConfigFile {
 }
 
 impl ConfigFile {
-    /// Checks each catalog entry, and resolves each instance against the catalog entries it lists.
+    /// Resolves each instance against the catalog entries it lists.
     fn into_config(self, home: &Path) -> Result<Config, ConfigError> {
-        for (title, executable) in &self.executables {
-            if executable.tree.is_none() && executable.uses_tree() {
-                return Err(ConfigError::UndefinedTree {
-                    title: title.clone(),
-                });
-            }
-        }
-
         let mut instances = BTreeMap::new();
         for (slug, instance) in self.instances {
             let instance = instance.resolve(&slug, &self.plugins, &self.executables)?;
@@ -222,7 +212,7 @@ impl<'de> DeserializeSeed<'de> for ConfigDefaults {
 mod tests {
     use std::path::Path;
 
-    use crate::steam::AppId;
+    use crate::{instance::executable::ExecutablePlaceholders, steam::AppId};
 
     use super::*;
 
@@ -286,16 +276,22 @@ mod tests {
             [&loot.key, &skse.key, &bethini.key].map(AsRef::as_ref),
             ["LOOT", "SKSE", "Bethini Pie"]
         );
-        let loot = &loot.value;
-        assert_eq!(loot.arguments, ["--game={game_name}", "--game-path={game}"]);
-        assert!(loot.toolbar);
-        assert!(loot.own_icon);
-        assert_eq!(loot.working_directory, None);
-        assert_eq!(skse.value.steam_app_id, Some(AppId(489_830)));
+        let placeholders = ExecutablePlaceholders {
+            game_dir: PathBuf::from("/game"),
+            instance_dir: PathBuf::from("/instance"),
+            game_name: "Skyrim".to_string(),
+        };
+        let loot = loot.value.entry(&loot.key, &placeholders);
         assert_eq!(
-            bethini.value.tree.as_deref(),
-            Some(Path::new("/opt/bethini-pie"))
+            loot.get("arguments"),
+            Some("--game=Skyrim --game-path=Z:/game")
         );
+        assert_eq!(loot.get("toolbar"), Some("true"));
+        assert_eq!(loot.get("ownicon"), Some("true"));
+        assert_eq!(loot.get("workingDirectory"), Some("Z:/opt/loot"));
+        let skse = skse.value.entry(&skse.key, &placeholders);
+        assert_eq!(skse.get("steamAppID"), Some("489830"));
+        assert_eq!(bethini.value.tree(), Some(Path::new("/opt/bethini-pie")));
     }
 
     #[test]
@@ -353,22 +349,6 @@ mod tests {
             result,
             Err(ConfigError::UndefinedExecutable { .. })
         ));
-    }
-
-    #[test]
-    fn an_executable_using_tree_without_one_is_rejected() {
-        let result = check(
-            r#"
-            [release]
-            version = "2.5.2"
-            tree = "/opt/modorganizer2/2.5.2"
-
-            [executables."Bethini Pie"]
-            binary = "{tree}/Bethini.exe"
-            "#,
-        );
-
-        assert!(matches!(result, Err(ConfigError::UndefinedTree { .. })));
     }
 
     #[test]

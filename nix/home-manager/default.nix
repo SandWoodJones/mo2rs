@@ -8,5 +8,6 @@
     ./plugins.nix
     ./executables.nix
     ./instances.nix
+    ./desktop.nix
   ];
 }

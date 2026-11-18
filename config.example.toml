@@ -68,6 +68,8 @@ tricks = ["xaudio2_7=native", "xact", "d3dcompiler_43", "d3dcompiler_47"]
 plugins = ["notes"]
 # Titles of the executables added to this instance's run menu. Defaults to none.
 executables = ["LOOT", "SKSE", "Bethini Pie"]
+# Nexus Mods game domains whose nxm:// links are downloaded by this instance, compared without case. Defaults to none.
+nxm_domains = ["skyrimspecialedition", "skyrim"]
 
 # Files copied into this game's Proton prefix when nothing is at their path yet, keyed by that path under drive_c. Defaults to none.
 [instances.skyrimspecialedition.seeds.prefix]

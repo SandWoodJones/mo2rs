@@ -1,6 +1,7 @@
 pub mod executable;
 mod ini;
 pub mod installed;
+pub mod nxm;
 pub mod plugin;
 pub mod prefix;
 pub mod release;
@@ -11,17 +12,17 @@ pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::{env, iter, os::unix::process::CommandExt};
+use std::{env, iter, os::unix::process::CommandExt, process::Command};
 
 use color_eyre::eyre::{self, Context, eyre};
 use ini::ModOrganizerIni;
 
 use crate::files::{PathExt, links::Links};
-use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks};
+use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks, wine_path::WinePath};
 
 use executable::{Executable, ExecutablePlaceholders, ExecutableTitle};
 use installed::Installed;
+use nxm::{NxmDomain, NxmUrl};
 use plugin::Plugin;
 use prefix::{OpenHandlers, Prefix};
 use release::Release;
@@ -47,6 +48,7 @@ pub struct Instance {
     pub plugins: Vec<Keyed<String, Plugin>>,
     pub executables: Vec<Keyed<ExecutableTitle, Executable>>,
     pub seeds: Seeds,
+    pub nxm_domains: Vec<NxmDomain>,
 }
 
 impl Instance {
@@ -73,7 +75,7 @@ impl Instance {
     ];
 
     /// Starts this instance's Mod Organizer in place of `mo2`.
-    pub fn launch(&self, steam: &Steam) -> eyre::Report {
+    pub fn launch(&self, steam: &Steam, url: Option<&NxmUrl>) -> eyre::Report {
         let exe = self.dir.join(Release::MOD_ORGANIZER_EXE);
         if !exe.is_file() {
             return eyre!(
@@ -89,6 +91,7 @@ impl Instance {
         let error = Command::new("protontricks-launch")
             .args(["--appid", &app_id])
             .arg(&exe)
+            .args(url) // MO2 downloads a link it's started with, once it's up.
             // Games launched by MO2 read these to attach to Steam
             .env("SteamAppId", &app_id)
             .env("SteamGameId", &app_id)
@@ -97,6 +100,19 @@ impl Instance {
 
         // `exec` only returns if it failed.
         eyre::Report::new(error).wrap_err("failed to run protontricks-launch")
+    }
+
+    /// Whether `url`'s game is one of the instance's `nxm_domains`.
+    pub fn downloads(&self, url: &NxmUrl) -> bool {
+        self.nxm_domains.contains(url.domain())
+    }
+
+    /// Hands `url` to the Mod Organizer already running from the instance.
+    pub fn forward(&self, url: &NxmUrl) -> eyre::Result<()> {
+        Protontricks {
+            app_id: self.app_id,
+        }
+        .forward(&self.dir, url)
     }
 
     /// Installs this instance from `release` for its Steam game.
@@ -331,12 +347,42 @@ impl Instance {
 
     /// Whether any Mod Organizer is running under Wine.
     pub fn mod_organizer_running() -> eyre::Result<bool> {
-        // `pgrep` exits successfully only when something matched.
-        let status = Command::new("pgrep")
-            .args(["-f", r"Z:.*ModOrganizer\.exe"])
-            .stdout(Stdio::null())
-            .status()
+        Ok(!Self::running_dirs()?.is_empty())
+    }
+
+    /// The directory of each `ModOrganizer.exe` running under Wine.
+    pub fn running_dirs() -> eyre::Result<Vec<PathBuf>> {
+        let output = Command::new("pgrep")
+            .args(["-a", "-f", r"^Z:.*ModOrganizer\.exe"])
+            .output()
             .wrap_err("failed to run pgrep")?;
-        Ok(status.success())
+
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(Self::running_dir)
+            .collect())
+    }
+
+    /// The instance directory in a `pgrep -a` line, like `/home/user/my games/sse` in `4242 Z:\home\user\my games\sse\ModOrganizer.exe nxm://...`.
+    fn running_dir(line: &str) -> Option<PathBuf> {
+        let (_, command) = line.split_once(' ')?; // drops the pid.
+        let (dir, _) = command.split_once(r"\ModOrganizer.exe")?;
+        let dir: WinePath = dir.parse().ok()?;
+        Some(dir.on_host(|_| None)) // turns `Z:\home\user\...` into `/home/user/...`.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_running_mod_organizer_names_its_instance_directory() {
+        let line = r"273906 Z:\home\user\my games\skyrim_se\ModOrganizer.exe nxm://skyrimspecialedition/mods/12604";
+
+        assert_eq!(
+            Instance::running_dir(line),
+            Some(PathBuf::from("/home/user/my games/skyrim_se"))
+        );
     }
 }

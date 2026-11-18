@@ -2,9 +2,11 @@ use std::{env, path::Path, process::Command};
 
 use color_eyre::eyre::{self, Context};
 
+use crate::instance::nxm::NxmUrl;
+
 use super::AppId;
 
-/// The protontricks commands `mo2 sync` runs in one game's Proton prefix.
+/// The protontricks commands `mo2` runs in one game's Proton prefix.
 pub struct Protontricks {
     pub app_id: AppId,
 }
@@ -41,6 +43,24 @@ impl Protontricks {
             "wine regedit failed to import {}",
             path.display()
         );
+        Ok(())
+    }
+
+    /// Runs `ModOrganizer.exe` from `dir` with `url`, which passes the link to the MO2 already running there and exits.
+    pub fn forward(&self, dir: &Path, url: &NxmUrl) -> eyre::Result<()> {
+        let status = Self::command()
+            // directory and link go through the environment to avoid the need for quoting.
+            .args(["-c", r#"cd "$MO2_DIR" && wine ModOrganizer.exe "$MO2_URL""#])
+            .arg(self.app_id.to_string())
+            .env("MO2_DIR", dir)
+            .env("MO2_URL", url)
+            // Proton runs MO2's wineserver with esync and fsync. A second Wine process has to match it to reach the running MO2.
+            .env("WINEESYNC", "1")
+            .env("WINEFSYNC", "1")
+            .status()
+            .wrap_err("failed to run protontricks")?;
+
+        eyre::ensure!(status.success(), "Mod Organizer failed to take the link");
         Ok(())
     }
 

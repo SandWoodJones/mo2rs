@@ -63,6 +63,16 @@
                 description = "Titles of the executables added to this instance's run menu.";
               };
 
+              nxm_domains = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                default = [ ];
+                example = [
+                  "skyrimspecialedition"
+                  "skyrim"
+                ];
+                description = "Nexus Mods game domains whose nxm:// links are downloaded by this instance, compared without case.";
+              };
+
               seeds = {
                 prefix = lib.mkOption {
                   type = lib.types.attrsOf lib.types.path;

@@ -17,16 +17,33 @@
   };
 
   config = lib.mkIf config.programs.modorganizer2.enable {
-    # one launcher per instance, named after its slug, like `mo2-skyrimspecialedition.desktop`
-    xdg.desktopEntries = lib.mapAttrs' (
-      slug: instance:
-      lib.nameValuePair "mo2-${slug}" {
-        name = "Mod Organizer 2 (${instance.display_name})";
-        exec = "${lib.getExe config.programs.modorganizer2.package} launch ${slug}";
-        icon = "${config.programs.modorganizer2.icon}";
-        categories = [ "Game" ];
-        terminal = false;
+    xdg = {
+      desktopEntries = {
+        mo2-nxm-handler = {
+          name = "Mod Organizer 2 NXM Handler";
+          exec = "${lib.getExe config.programs.modorganizer2.package} nxm %u";
+          mimeType = [ "x-scheme-handler/nxm" ];
+          categories = [ "Game" ];
+          terminal = false;
+          noDisplay = true;
+        };
       }
-    ) config.programs.modorganizer2.settings.instances;
+      # one launcher per instance, named after its slug, like `mo2-skyrimspecialedition.desktop`
+      // lib.mapAttrs' (
+        slug: instance:
+        lib.nameValuePair "mo2-${slug}" {
+          name = "Mod Organizer 2 (${instance.display_name})";
+          exec = "${lib.getExe config.programs.modorganizer2.package} launch ${slug}";
+          icon = "${config.programs.modorganizer2.icon}";
+          categories = [ "Game" ];
+          terminal = false;
+        }
+      ) config.programs.modorganizer2.settings.instances;
+
+      mimeApps = {
+        defaultApplications."x-scheme-handler/nxm" = [ "mo2-nxm-handler.desktop" ];
+        associations.added."x-scheme-handler/nxm" = [ "mo2-nxm-handler.desktop" ];
+      };
+    };
   };
 }

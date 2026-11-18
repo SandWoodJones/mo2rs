@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer};
 
 use super::instance::executable::{Executable, ExecutableTitle};
 use super::instance::{
-    Instance, Keyed, plugin::Plugin, prefix::Prefix, release::Release, seeds::Seeds,
+    Instance, Keyed, nxm::NxmDomain, plugin::Plugin, prefix::Prefix, release::Release, seeds::Seeds,
 };
 use super::steam::{AppId, Steam};
 
@@ -52,6 +52,8 @@ struct InstanceFile {
     executables: Vec<ExecutableTitle>,
     #[serde(default)]
     seeds: Seeds,
+    #[serde(default)]
+    nxm_domains: Vec<NxmDomain>,
 }
 
 impl InstanceFile {
@@ -82,6 +84,7 @@ impl InstanceFile {
             plugins,
             executables,
             seeds: self.seeds,
+            nxm_domains: self.nxm_domains,
         })
     }
 
@@ -268,6 +271,7 @@ mod tests {
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id.0.get(), 489_830);
+        assert!(skyrim.downloads(&"nxm://skyrim/mods/1".parse().unwrap()));
         assert_eq!(
             skyrim.seeds.prefix[Path::new("users/steamuser/AppData/Local/LOOT/settings.toml")],
             Path::new("/home/user/mo2-seeds/loot-settings.toml")

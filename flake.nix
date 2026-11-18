@@ -56,7 +56,8 @@
               wrapProgram $out/bin/mo2 --prefix PATH : ${
                 with pkgs;
                 lib.makeBinPath [
-                  protontricks
+                  # Steam's sandbox hides `/tmp` by default and `mo2 nxm` needs it to reach the wineserver of a running MO2.
+                  (protontricks.override { steam = steam.override { privateTmp = false; }; })
                   procps
                   xvfb-run
                 ]

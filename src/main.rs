@@ -14,7 +14,7 @@ use color_eyre::eyre::{self, Context, OptionExt};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 use config::Config;
-use instance::{Instance, installed::Installed};
+use instance::{Instance, installed::Installed, nxm::NxmUrl};
 use notifications::Notifications;
 use steam::wine_path::WinePath;
 
@@ -31,6 +31,9 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Hands an `nxm://` link to the instance whose `nxm_domains` list the link's game, starting that instance's MO2 if no MO2 is running.
+    #[command(hide = true)]
+    Nxm { url: NxmUrl },
     /// Checks the config file without changing anything.
     Check,
     /// Opens a path from a Proton prefix with the host's default program.
@@ -81,6 +84,21 @@ impl Cli {
             .collect()
     }
 
+    /// Syncs `instance`, tears down the instances removed from `config`, then starts `instance`'s MO2 with `url` as its argument when it's `Some`.
+    fn start(
+        config: &Config,
+        slug: &str,
+        instance: &Instance,
+        url: Option<&NxmUrl>,
+    ) -> eyre::Result<()> {
+        instance
+            .sync(&config.release, &config.prefix, &config.steam, false)
+            .wrap_err(format!("failed to sync {slug}"))?;
+
+        Installed::remove_stale(&config.instances)?;
+        Err(instance.launch(&config.steam, url)).wrap_err(format!("failed to launch {slug}"))
+    }
+
     /// Runs the chosen subcommand.
     fn run(self) -> eyre::Result<()> {
         // Wine runs `open` from inside the prefix, a broken config shouldn't halt it.
@@ -101,12 +119,7 @@ impl Cli {
                     "Mod Organizer is already running"
                 );
 
-                instance
-                    .sync(&config.release, &config.prefix, &config.steam, false)
-                    .wrap_err(format!("failed to sync {slug}"))?;
-
-                Installed::remove_stale(&config.instances)?;
-                Err(instance.launch(&config.steam)).wrap_err(format!("failed to launch {slug}"))
+                Self::start(&config, &slug, instance, None)
             }
             Command::Sync { force } => {
                 let mut failed: Vec<&str> = Vec::new();
@@ -129,6 +142,30 @@ impl Cli {
                     stale.len()
                 );
                 Ok(())
+            }
+            Command::Nxm { url } => {
+                // a running MO2 takes the link only if its instance downloads the link's game.
+                if let Some(dir) = Instance::running_dirs()?.first() {
+                    let instance = config
+                        .instances
+                        .values()
+                        .find(|instance| instance.dir == *dir && instance.downloads(&url))
+                        .ok_or_eyre(format!(
+                            "Mod Organizer is running from {}, which doesn't download {} links",
+                            dir.display(),
+                            url.domain()
+                        ))?;
+                    return instance.forward(&url);
+                }
+
+                // with none running, the first instance by slug starts with the link.
+                let (slug, instance) = config
+                    .instances
+                    .iter()
+                    .find(|(_, instance)| instance.downloads(&url))
+                    .ok_or_eyre("no instance downloads links for the game")?;
+
+                Self::start(&config, slug, instance, Some(&url))
             }
             Command::Check => {
                 tracing::info!("the config is valid");

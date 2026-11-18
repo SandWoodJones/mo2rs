@@ -26,6 +26,8 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Checks the config file without changing anything.
+    Check,
     /// Opens a path from a Proton prefix with the host's default program.
     #[command(hide = true)]
     Open { path: WinePath },
@@ -87,6 +89,10 @@ impl Cli {
                 }
 
                 eyre::ensure!(failed.is_empty(), "failed to sync {}", failed.join(", "));
+                Ok(())
+            }
+            Command::Check => {
+                tracing::info!("the config is valid");
                 Ok(())
             }
             Command::Open { .. } => Ok(()),

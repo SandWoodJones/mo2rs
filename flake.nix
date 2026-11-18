@@ -48,7 +48,10 @@
         {
           packages.default = craneLib.buildPackage {
             src = craneLib.cleanCargoSource ./.;
-            nativeBuildInputs = [ pkgs.makeWrapper ];
+            nativeBuildInputs = with pkgs; [
+              makeWrapper
+              installShellFiles
+            ];
             postInstall = ''
               wrapProgram $out/bin/mo2 --prefix PATH : ${
                 with pkgs;
@@ -58,6 +61,10 @@
                   xvfb-run
                 ]
               }
+              installShellCompletion --cmd mo2 \
+                --bash <(COMPLETE=bash $out/bin/mo2) \
+                --fish <(COMPLETE=fish $out/bin/mo2) \
+                --zsh <(COMPLETE=zsh $out/bin/mo2)
             '';
             meta.mainProgram = "mo2";
           };

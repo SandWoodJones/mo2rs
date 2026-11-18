@@ -5,10 +5,11 @@ mod notifications;
 mod steam;
 
 use std::io::{self, IsTerminal};
-use std::path::PathBuf;
+use std::{env, path::PathBuf};
 
 use clap::builder::{Styles, styling::AnsiColor};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::{ArgValueCandidates, CompleteEnv, CompletionCandidate};
 use color_eyre::eyre::{self, Context, OptionExt};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -20,7 +21,10 @@ use steam::wine_path::WinePath;
 #[derive(Subcommand)]
 enum Command {
     /// Syncs an instance and starts it in its game's Proton prefix, starting Steam first if needed.
-    Launch { slug: String },
+    Launch {
+        #[arg(add = ArgValueCandidates::new(Cli::slugs))]
+        slug: String,
+    },
     /// Installs every instance and tears down the ones removed from the config.
     Sync {
         /// Reinstall instances that are already in sync.
@@ -36,7 +40,7 @@ enum Command {
 
 /// Launches Mod Organizer 2 instances under Proton.
 #[derive(Parser)]
-#[command(styles = Self::STYLES)]
+#[command(name = "mo2", styles = Self::STYLES)]
 struct Cli {
     /// Read this config file instead of `$XDG_CONFIG_HOME/mo2rs/config.toml`.
     #[arg(long)]
@@ -55,6 +59,27 @@ impl Cli {
         .error(AnsiColor::Red.on_default().bold())
         .valid(AnsiColor::Cyan.on_default().bold())
         .invalid(AnsiColor::Yellow.on_default().bold());
+
+    /// Each instance's slug, described by its display name, or none if the config can't be read.
+    fn slugs() -> Vec<CompletionCandidate> {
+        // the words of the line being completed, like `mo2 --config foo.toml launch sk`.
+        let line = env::args_os()
+            .skip_while(|arg| arg != "--") // skips everything before `--`.
+            .skip(1); // skips `--` itself.
+
+        let path = Self::try_parse_from(line).ok().and_then(|cli| cli.config);
+        let Ok(config) = Config::load(path.as_deref()) else {
+            return Vec::new();
+        };
+
+        config
+            .instances
+            .into_iter()
+            .map(|(slug, instance)| {
+                CompletionCandidate::new(slug).help(Some(instance.display_name.into()))
+            })
+            .collect()
+    }
 
     /// Runs the chosen subcommand.
     fn run(self) -> eyre::Result<()> {
@@ -115,6 +140,8 @@ impl Cli {
 }
 
 fn main() -> eyre::Result<()> {
+    // the shell's completion script runs `mo2` with `COMPLETE` set, `complete` then prints the candidates and exits.
+    CompleteEnv::with_factory(Cli::command).complete();
     color_eyre::install()?;
 
     let terminal = io::stderr().is_terminal();

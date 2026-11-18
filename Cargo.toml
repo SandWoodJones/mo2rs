@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 ashpd = { version = "0.14.0", default-features = false, features = ["async-io", "open_uri"] }
 clap = { version = "4.6.7", features = ["derive"] }
+clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 color-eyre = "0.6.5"
 etcetera = "0.11.0"
 fs-err = "3.3.2"

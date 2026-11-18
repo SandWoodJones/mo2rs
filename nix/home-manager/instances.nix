@@ -9,6 +9,12 @@
         type = lib.types.attrsOf (
           lib.types.submodule {
             options = {
+              display_name = lib.mkOption {
+                type = lib.types.str;
+                example = "Skyrim Special Edition";
+                description = "The name shown beside this instance's slug in shell completions and on its desktop launcher.";
+              };
+
               game_name = lib.mkOption {
                 type = lib.types.str;
                 example = "Skyrim Special Edition";

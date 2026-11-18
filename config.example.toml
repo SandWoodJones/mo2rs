@@ -54,6 +54,8 @@ binary = "{tree}/Bethini.exe"
 
 # One table per instance, keyed by the game's Nexus domain.
 [instances.skyrimspecialedition]
+# The name shown beside this instance's slug in shell completions and on its desktop launcher.
+display_name = "Skyrim Special Edition"
 # Mod Organizer's own name for the game.
 game_name = "Skyrim Special Edition"
 # The directory this instance's Mod Organizer is installed into.

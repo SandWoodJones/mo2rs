@@ -39,6 +39,7 @@ pub struct Keyed<K, V> {
 
 /// One Mod Organizer install, set up for one Steam game.
 pub struct Instance {
+    pub display_name: String,
     pub game_name: String,
     pub dir: PathBuf,
     pub app_id: AppId,

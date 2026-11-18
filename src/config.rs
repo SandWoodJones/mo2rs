@@ -40,6 +40,7 @@ enum ConfigError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InstanceFile {
+    display_name: String,
     game_name: String,
     dir: PathBuf,
     app_id: AppId,
@@ -73,6 +74,7 @@ impl InstanceFile {
         })?;
 
         Ok(Instance {
+            display_name: self.display_name,
             game_name: self.game_name,
             dir: self.dir,
             app_id: self.app_id,
@@ -262,6 +264,7 @@ mod tests {
         );
 
         let skyrim = &config.instances["skyrimspecialedition"];
+        assert_eq!(skyrim.display_name, "Skyrim Special Edition");
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id.0.get(), 489_830);
@@ -331,6 +334,7 @@ mod tests {
             tree = "/opt/modorganizer2/2.5.2"
 
             [instances.skyrimspecialedition]
+            display_name = "Skyrim Special Edition"
             game_name = "Skyrim Special Edition"
             dir = "/home/user/games/mo2/skyrim_se"
             app_id = 489830
@@ -350,6 +354,7 @@ mod tests {
             tree = "/opt/modorganizer2/2.5.2"
 
             [instances.skyrimspecialedition]
+            display_name = "Skyrim Special Edition"
             game_name = "Skyrim Special Edition"
             dir = "/home/user/games/mo2/skyrim_se"
             app_id = 489830
@@ -378,6 +383,7 @@ mod tests {
             "notes_style.css" = "/home/user/mo2-seeds/notes_style.css"
 
             [instances.skyrimspecialedition]
+            display_name = "Skyrim Special Edition"
             game_name = "Skyrim Special Edition"
             dir = "/home/user/games/mo2/skyrim_se"
             app_id = 489830
@@ -400,11 +406,13 @@ mod tests {
             tree = "/opt/modorganizer2/2.5.2"
 
             [instances.skyrimspecialedition]
+            display_name = "Skyrim Special Edition"
             game_name = "Skyrim Special Edition"
             dir = "/home/user/games/mo2/skyrim"
             app_id = 489830
 
             [instances.skyrim]
+            display_name = "Skyrim"
             game_name = "Skyrim"
             dir = "/home/user/games/mo2/skyrim/"
             app_id = 72850

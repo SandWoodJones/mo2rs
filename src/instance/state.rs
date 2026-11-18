@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::FileName;
 
-use super::{executable::ExecutableTitle, tools::ToolTrees};
+use super::{executable::ExecutableTitle, prefix::FontName, tools::ToolTrees};
 
 /// The configuration `mo2 sync` installs an instance from.
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
@@ -18,7 +18,7 @@ pub struct StateInputs {
     /// Every winetricks verb installed in the prefix, in order.
     pub tricks: Vec<String>,
     /// Each font's file, keyed by the name it's linked under in the prefix.
-    pub fonts: BTreeMap<String, PathBuf>,
+    pub fonts: BTreeMap<FontName, PathBuf>,
     // Each prefix seed's file, keyed by its path under `drive_c`
     pub prefix_seeds: BTreeMap<PathBuf, PathBuf>,
     /// The trees of the executables the instance lists.

@@ -1,18 +1,65 @@
 use std::collections::{BTreeMap, btree_map};
-use std::{ffi::OsStr, fmt, io, path::PathBuf};
+use std::fmt::{self, Display, Formatter};
+use std::path::{Path, PathBuf};
+use std::{borrow::Borrow, ffi::OsStr, io};
 
 use indoc::writedoc;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{files::links::Links, steam::game::Game};
+use crate::files::{PathExt, links::Links};
+use crate::steam::game::Game;
 
 #[derive(Debug, thiserror::Error)]
-pub enum FontNameError {
+#[error("{0:?} can't be a font's name in the prefix")]
+pub struct FontNameError(pub String);
+
+/// The name a font is linked under in the prefix, a single Windows file name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct FontName(String);
+
+impl TryFrom<String> for FontName {
+    type Error = FontNameError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        // rejects the characters Windows forbids in file names.
+        if Path::new(&name).is_file_name()
+            && !name.contains(['\\', '"', '<', '>', ':', '|', '?', '*'])
+        {
+            Ok(Self(name))
+        } else {
+            Err(FontNameError(name))
+        }
+    }
+}
+
+impl AsRef<Path> for FontName {
+    fn as_ref(&self) -> &Path {
+        Path::new(&self.0)
+    }
+}
+
+impl Display for FontName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Borrow<str> for FontName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PrefixError {
     #[error("{} has no UTF-8 file name", .0.display())]
     NotUtf8(PathBuf),
+    #[error(transparent)]
+    Name(#[from] FontNameError),
     #[error("{} and {} would both be installed as {name}", .first.display(), .second.display())]
     Shared {
-        name: String,
+        name: FontName,
         first: PathBuf,
         second: PathBuf,
     },
@@ -41,12 +88,12 @@ struct PrefixFile {
 #[serde(try_from = "PrefixFile")]
 pub struct Prefix {
     /// Keyed by the file name each font is installed under.
-    pub fonts: BTreeMap<String, Font>,
+    pub fonts: BTreeMap<FontName, Font>,
 }
 
 impl Prefix {
     /// Each font's file, keyed by the name it's installed under.
-    pub fn font_files(&self) -> BTreeMap<String, PathBuf> {
+    pub fn font_files(&self) -> BTreeMap<FontName, PathBuf> {
         self.fonts
             .iter()
             .map(|(name, font)| (name.clone(), font.file.clone()))
@@ -57,7 +104,7 @@ impl Prefix {
     pub fn install_fonts(
         &self,
         game: &Game,
-        previous: impl IntoIterator<Item = String>,
+        previous: impl IntoIterator<Item = FontName>,
     ) -> io::Result<()> {
         let links = Links {
             dir: game.drive_c().join("windows/Fonts"),
@@ -67,21 +114,22 @@ impl Prefix {
 }
 
 impl TryFrom<PrefixFile> for Prefix {
-    type Error = FontNameError;
+    type Error = PrefixError;
 
     fn try_from(file: PrefixFile) -> Result<Self, Self::Error> {
-        let mut fonts: BTreeMap<String, Font> = BTreeMap::new();
+        let mut fonts: BTreeMap<FontName, Font> = BTreeMap::new();
         for font in file.fonts {
-            let name = font
-                .file
-                .file_name()
-                .and_then(OsStr::to_str)
-                .ok_or_else(|| FontNameError::NotUtf8(font.file.clone()))?
-                .to_owned();
+            let name = FontName::try_from(
+                font.file
+                    .file_name()
+                    .and_then(OsStr::to_str)
+                    .ok_or_else(|| PrefixError::NotUtf8(font.file.clone()))?
+                    .to_owned(),
+            )?;
 
             match fonts.entry(name) {
                 btree_map::Entry::Occupied(entry) => {
-                    return Err(FontNameError::Shared {
+                    return Err(PrefixError::Shared {
                         name: entry.key().clone(),
                         first: entry.get().file.clone(),
                         second: font.file,
@@ -150,8 +198,16 @@ mod tests {
 
         assert!(matches!(
             Prefix::try_from(file),
-            Err(FontNameError::Shared { .. })
+            Err(PrefixError::Shared { .. })
         ));
+    }
+
+    #[test]
+    fn a_font_name_must_be_one_windows_file_name() {
+        for name in ["../../x.ttf", r"a\b.ttf", r#"a"b.ttf"#, "a:b.ttf"] {
+            assert!(FontName::try_from(name.to_string()).is_err());
+        }
+        assert!(FontName::try_from("DejaVuSans.ttf".to_string()).is_ok());
     }
 
     #[test]

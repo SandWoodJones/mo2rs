@@ -108,7 +108,7 @@ impl Steam {
 }
 
 /// A state the client records in `connection_log.txt`.
-#[derive(Debug, PartialEq, Eq, EnumString)]
+#[derive(Debug, PartialEq, EnumString)]
 enum SteamConnection {
     Connecting,
     Connected,
@@ -149,7 +149,7 @@ impl FromStr for SteamConnectionLog {
 }
 
 /// The number Steam uses as the identifier for a game or program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 // read from `config.toml` as a plain integer
 pub struct AppId(pub NonZeroU32);
 

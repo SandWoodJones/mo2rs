@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub struct FileNameError(pub PathBuf);
 
 /// The name of one entry in a directory, which can't lead out of it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "PathBuf")]
 pub struct FileName(PathBuf);
 

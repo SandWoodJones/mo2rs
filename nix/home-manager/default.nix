@@ -1,5 +1,6 @@
 {
   imports = [
+    ./package.nix
     ./release.nix
     ./settings.nix
     ./steam.nix

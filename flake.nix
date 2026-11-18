@@ -18,7 +18,18 @@
         "x86_64-linux"
       ];
 
-      flake.homeManagerModules.default = ./nix/home-manager;
+      flake.homeManagerModules.default =
+        {
+          lib,
+          pkgs,
+          ...
+        }:
+        {
+          imports = [ ./nix/home-manager ];
+          programs.modorganizer2.package =
+            lib.mkDefault
+              inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        };
 
       perSystem =
         {

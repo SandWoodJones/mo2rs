@@ -1,5 +1,6 @@
-use std::{convert::Infallible, env, path::PathBuf, process::Command, str::FromStr};
+use std::{convert::Infallible, env, path::PathBuf, str::FromStr};
 
+use ashpd::desktop::open_uri::OpenFileRequest;
 use color_eyre::eyre::{self, Context};
 
 /// A Windows path from a program in a Proton prefix, like `C:\users\steamuser`.
@@ -30,15 +31,13 @@ impl WinePath {
             fs_err::canonicalize(device).ok()
         });
 
-        let status = Command::new("xdg-open")
-            .arg(&host)
-            .status()
-            .wrap_err("failed to run xdg-open")?;
-        eyre::ensure!(
-            status.success(),
-            "xdg-open failed to open {}",
-            host.display()
-        );
+        let file = fs_err::File::open(&host)?;
+        ashpd::zbus::block_on(OpenFileRequest::default().send_file(&file)).wrap_err_with(|| {
+            format!(
+                "failed to ask the desktop portal to open {}",
+                host.display()
+            )
+        })?;
         Ok(())
     }
 }

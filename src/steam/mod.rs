@@ -1,5 +1,6 @@
 pub mod game;
 pub mod protontricks;
+pub mod wine_path;
 
 use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};

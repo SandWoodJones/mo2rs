@@ -175,6 +175,48 @@ impl fmt::Display for Prefix {
     }
 }
 
+/// The registry keys that make the prefix open folders and text files with `mo2 open`.
+pub struct OpenHandlers {
+    pub program: PathBuf,
+}
+
+impl Display for OpenHandlers {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let program = self
+            .program
+            .display()
+            .to_string()
+            .replace('\\', r"\\") // escapes each `\`.
+            .replace('"', r#"\""#); // escapes each `"`.
+        let command = format!(r#"\"{program}\" open \"%1\""#);
+
+        writedoc!(
+            f,
+            r#"
+            [HKEY_CLASSES_ROOT\folder\shell\open\command]
+            @="{command}"
+
+            [HKEY_CLASSES_ROOT\folder\shell\explore\command]
+            @="{command}"
+
+            [HKEY_CLASSES_ROOT\.ini]
+            @="inifile"
+            "Content Type"="text/plain"
+
+            [HKEY_CLASSES_ROOT\inifile\shell\open\command]
+            @="{command}"
+
+            [HKEY_CLASSES_ROOT\.txt]
+            @="txtfile"
+            "Content Type"="text/plain"
+
+            [HKEY_CLASSES_ROOT\txtfile\shell\open\command]
+            @="{command}"
+        "#
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use indoc::indoc;

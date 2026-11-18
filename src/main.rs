@@ -14,6 +14,7 @@ use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitEx
 
 use config::Config;
 use notifications::Notifications;
+use steam::wine_path::WinePath;
 
 #[derive(Subcommand)]
 enum Command {
@@ -25,6 +26,9 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Opens a path from a Proton prefix with the host's default program.
+    #[command(hide = true)]
+    Open { path: WinePath },
 }
 
 /// Launches Mod Organizer 2 instances under Proton.
@@ -51,8 +55,12 @@ impl Cli {
 
     /// Runs the chosen subcommand.
     fn run(self) -> eyre::Result<()> {
-        let config = Config::load(self.config.as_deref())?;
+        // Wine runs `open` from inside the prefix, a broken config shouldn't halt it.
+        if let Command::Open { path } = &self.command {
+            return path.open();
+        }
 
+        let config = Config::load(self.config.as_deref())?;
         match self.command {
             Command::Launch { slug } => {
                 let instance = config
@@ -81,6 +89,7 @@ impl Cli {
                 eyre::ensure!(failed.is_empty(), "failed to sync {}", failed.join(", "));
                 Ok(())
             }
+            Command::Open { .. } => Ok(()),
         }
     }
 }

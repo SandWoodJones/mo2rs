@@ -8,19 +8,19 @@ pub mod seeds;
 mod state;
 pub mod tools;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
-use std::{iter, os::unix::process::CommandExt, path::PathBuf};
+use std::{env, iter, os::unix::process::CommandExt, path::PathBuf};
 
 use color_eyre::eyre::{self, Context, eyre};
 use ini::ModOrganizerIni;
 
-use crate::files::PathExt;
+use crate::files::{PathExt, links::Links};
 use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks};
 
 use executable::{Executable, ExecutablePlaceholders, ExecutableTitle};
 use plugin::Plugin;
-use prefix::Prefix;
+use prefix::{OpenHandlers, Prefix};
 use release::Release;
 use run_menu::RunMenu;
 use seeds::Seeds;
@@ -48,6 +48,8 @@ pub struct Instance {
 
 impl Instance {
     const TWEAKS_REG: &str = ".mo2-tweaks.reg";
+    /// The symlink to `mo2` that Wine runs to open folders and text files from the prefix.
+    const OPEN_LINK: &str = ".mo2-open";
 
     /// winetricks verbs every MO2 prefix gets.
     const COMMON_TRICKS: [&str; 4] = ["win10", "arial", "fontsmooth=rgb", "vcrun2022"];
@@ -122,13 +124,25 @@ impl Instance {
                 .flat_map(|seeds| seeds.prefix_files())
                 .collect(),
             tools: ToolTrees::new(&self.executables),
-            tweaks: prefix.to_string(),
+            tweaks: format!(
+                "{prefix}\n{}",
+                OpenHandlers {
+                    program: self.dir.join(Self::OPEN_LINK)
+                }
+            ),
         };
 
         // MO2 creates profiles after the first sync so they're seeded even when in sync.
         for seeds in &seeds {
             seeds.copy_into_profiles(&self.dir)?;
         }
+
+        // repoints `.mo2-open` at the running `mo2` every sync. The registry runs the symlink instead of `mo2` itself, so a new build doesn't reinstall the instance.
+        let program = env::current_exe().wrap_err("failed to find the mo2 executable")?;
+        Links {
+            dir: self.dir.clone(),
+        }
+        .update(&BTreeMap::from([(Self::OPEN_LINK, program)]), [])?;
 
         let game = Game::find(steam, self.app_id)?;
         let previous = State::load(&self.dir);

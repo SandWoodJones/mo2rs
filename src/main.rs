@@ -13,14 +13,15 @@ use color_eyre::eyre::{self, Context, OptionExt};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 use config::Config;
+use instance::{Instance, installed::Installed};
 use notifications::Notifications;
 use steam::wine_path::WinePath;
 
 #[derive(Subcommand)]
 enum Command {
-    /// Starts an instance's Mod Organizer in its game's Proton prefix, starting Steam first if needed.
+    /// Syncs an instance and starts it in its game's Proton prefix, starting Steam first if needed.
     Launch { slug: String },
-    /// Installs every enabled instance and tears down every disabled one.
+    /// Installs every instance and tears down the ones removed from the config.
     Sync {
         /// Reinstall instances that are already in sync.
         #[arg(long)]
@@ -69,26 +70,39 @@ impl Cli {
                     .instances
                     .get(&slug)
                     .ok_or_eyre(format!("no instance is called {slug}"))?;
+
+                eyre::ensure!(
+                    !Instance::mod_organizer_running()?,
+                    "Mod Organizer is already running"
+                );
+
+                instance
+                    .sync(&config.release, &config.prefix, &config.steam, false)
+                    .wrap_err(format!("failed to sync {slug}"))?;
+
+                Installed::remove_stale(&config.instances)?;
                 Err(instance.launch(&config.steam)).wrap_err(format!("failed to launch {slug}"))
             }
             Command::Sync { force } => {
                 let mut failed: Vec<&str> = Vec::new();
                 for (slug, instance) in &config.instances {
-                    let result = if instance.enable {
-                        tracing::info!("syncing {slug}");
+                    tracing::info!("syncing {slug}");
+                    if let Err(error) =
                         instance.sync(&config.release, &config.prefix, &config.steam, force)
-                    } else {
-                        tracing::info!("tearing down {slug}");
-                        instance.teardown()
-                    };
-
-                    if let Err(error) = result {
+                    {
                         tracing::error!("failed to sync {slug}: {error:#}");
                         failed.push(slug);
                     }
                 }
 
+                let stale = Installed::remove_stale(&config.instances)?;
+
                 eyre::ensure!(failed.is_empty(), "failed to sync {}", failed.join(", "));
+                eyre::ensure!(
+                    stale.is_empty(),
+                    "failed to tear down {} instances",
+                    stale.len()
+                );
                 Ok(())
             }
             Command::Check => {

@@ -21,6 +21,12 @@ enum ConfigError {
         slug: String,
         title: ExecutableTitle,
     },
+    #[error("instances {first} and {second} are both installed in {}", .dir.display())]
+    SharedDir {
+        dir: PathBuf,
+        first: String,
+        second: String,
+    },
     #[error("instance {slug} seeds {} from both {first} and {second}", .path.display())]
     SharedSeed {
         slug: String,
@@ -34,7 +40,6 @@ enum ConfigError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InstanceFile {
-    enable: bool,
     game_name: String,
     dir: PathBuf,
     app_id: AppId,
@@ -68,7 +73,6 @@ impl InstanceFile {
         })?;
 
         Ok(Instance {
-            enable: self.enable,
             game_name: self.game_name,
             dir: self.dir,
             app_id: self.app_id,
@@ -119,8 +123,19 @@ impl ConfigFile {
     /// Resolves each instance against the catalog entries it lists.
     fn into_config(self, home: &Path) -> Result<Config, ConfigError> {
         let mut instances = BTreeMap::new();
+        let mut dirs = BTreeMap::new();
+
         for (slug, instance) in self.instances {
             let instance = instance.resolve(&slug, &self.plugins, &self.executables)?;
+
+            // `insert` returns the instance already installed in this directory if there is one.
+            if let Some(first) = dirs.insert(instance.dir.clone(), slug.clone()) {
+                return Err(ConfigError::SharedDir {
+                    dir: instance.dir,
+                    first,
+                    second: slug,
+                });
+            }
 
             // the instance's own seeds, then each plugin's, with the source name `SharedSeed` reports.
             let sources = iter::once((String::from("the instance"), &instance.seeds)).chain(
@@ -247,7 +262,6 @@ mod tests {
         );
 
         let skyrim = &config.instances["skyrimspecialedition"];
-        assert!(skyrim.enable);
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id.0.get(), 489_830);
@@ -317,7 +331,6 @@ mod tests {
             tree = "/opt/modorganizer2/2.5.2"
 
             [instances.skyrimspecialedition]
-            enable = true
             game_name = "Skyrim Special Edition"
             dir = "/home/user/games/mo2/skyrim_se"
             app_id = 489830
@@ -337,7 +350,6 @@ mod tests {
             tree = "/opt/modorganizer2/2.5.2"
 
             [instances.skyrimspecialedition]
-            enable = true
             game_name = "Skyrim Special Edition"
             dir = "/home/user/games/mo2/skyrim_se"
             app_id = 489830
@@ -366,7 +378,6 @@ mod tests {
             "notes_style.css" = "/home/user/mo2-seeds/notes_style.css"
 
             [instances.skyrimspecialedition]
-            enable = true
             game_name = "Skyrim Special Edition"
             dir = "/home/user/games/mo2/skyrim_se"
             app_id = 489830
@@ -378,5 +389,28 @@ mod tests {
         );
 
         assert!(matches!(result, Err(ConfigError::SharedSeed { .. })));
+    }
+
+    #[test]
+    fn two_instances_in_one_directory_are_rejected() {
+        let result = check(
+            r#"
+            [release]
+            version = "2.5.2"
+            tree = "/opt/modorganizer2/2.5.2"
+
+            [instances.skyrimspecialedition]
+            game_name = "Skyrim Special Edition"
+            dir = "/home/user/games/mo2/skyrim"
+            app_id = 489830
+
+            [instances.skyrim]
+            game_name = "Skyrim"
+            dir = "/home/user/games/mo2/skyrim/"
+            app_id = 72850
+            "#,
+        );
+
+        assert!(matches!(result, Err(ConfigError::SharedDir { .. })));
     }
 }

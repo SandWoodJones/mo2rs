@@ -54,9 +54,6 @@ binary = "{tree}/Bethini.exe"
 
 # One table per instance, keyed by the game's Nexus domain.
 [instances.skyrimspecialedition]
-# Whether `mo2 sync` installs this instance.
-# Disabling it makes `mo2 sync` delete everything it can recreate, keeping mods, downloads, overwrite, profiles and ModOrganizer.ini.
-enable = true
 # Mod Organizer's own name for the game.
 game_name = "Skyrim Special Edition"
 # The directory this instance's Mod Organizer is installed into.

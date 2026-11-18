@@ -1,5 +1,6 @@
 pub mod executable;
 mod ini;
+pub mod installed;
 pub mod plugin;
 pub mod prefix;
 pub mod release;
@@ -9,8 +10,9 @@ mod state;
 pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::{env, iter, os::unix::process::CommandExt, path::PathBuf};
+use std::{env, iter, os::unix::process::CommandExt};
 
 use color_eyre::eyre::{self, Context, eyre};
 use ini::ModOrganizerIni;
@@ -19,6 +21,7 @@ use crate::files::{PathExt, links::Links};
 use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks};
 
 use executable::{Executable, ExecutablePlaceholders, ExecutableTitle};
+use installed::Installed;
 use plugin::Plugin;
 use prefix::{OpenHandlers, Prefix};
 use release::Release;
@@ -36,7 +39,6 @@ pub struct Keyed<K, V> {
 
 /// One Mod Organizer install, set up for one Steam game.
 pub struct Instance {
-    pub enable: bool,
     pub game_name: String,
     pub dir: PathBuf,
     pub app_id: AppId,
@@ -185,7 +187,8 @@ impl Instance {
             .map(|executable| executable.key.clone())
             .collect();
 
-        state.save(&self.dir)
+        state.save(&self.dir)?;
+        Installed::record(self.dir.clone())
     }
 
     /// The instance's own seeds, then each listed plugin's.
@@ -210,6 +213,10 @@ impl Instance {
                 self.app_id
             );
         }
+        tracing::info!(
+            title = "Installing Mod Organizer",
+            "an install can take minutes while winetricks runs"
+        );
         tracing::info!("game at {}", game.dir.display());
 
         let (prev_linked, prev_plugins, prev_fonts, prev_executables, prev_tools) = previous
@@ -276,14 +283,21 @@ impl Instance {
         })
     }
 
-    /// Deletes everything in this instance that `sync` can recreate.
-    pub fn teardown(&self) -> eyre::Result<()> {
-        if !self.dir.exists() {
+    /// Deletes everything in the instance at `dir` that `sync` can recreate.
+    pub fn teardown(dir: &Path) -> eyre::Result<()> {
+        if !dir.exists() {
             return Ok(());
         }
 
+        // only a directory `sync` installed has a stamp, so any other directory is ignored.
+        eyre::ensure!(
+            State::load(dir).is_some(),
+            "{} isn't a Mod Organizer instance",
+            dir.display()
+        );
+
         let (kept, removable): (Vec<PathBuf>, Vec<PathBuf>) =
-            self.dir.entries()?.into_iter().partition(|path| {
+            dir.entries()?.into_iter().partition(|path| {
                 path.file_name()
                     .is_some_and(|name| Self::KEPT.iter().any(|kept| name == *kept))
             });
@@ -300,8 +314,8 @@ impl Instance {
         }
 
         if kept.is_empty() {
-            fs_err::remove_dir(&self.dir)?;
-            tracing::info!("removed {}", self.dir.display());
+            fs_err::remove_dir(dir)?;
+            tracing::info!("removed {}", dir.display());
         } else {
             let kept: Vec<String> = kept
                 .iter()

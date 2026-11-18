@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use std::{
-    convert::Infallible, fs, io::ErrorKind, os::unix::process::CommandExt, str::FromStr, thread,
+    convert::Infallible, fs, io::ErrorKind, num::NonZeroU32, os::unix::process::CommandExt,
+    str::FromStr, thread,
 };
 
 use serde::Deserialize;
@@ -150,7 +151,7 @@ impl FromStr for SteamConnectionLog {
 /// The number Steam uses as the identifier for a game or program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 // read from `config.toml` as a plain integer
-pub struct AppId(pub u32);
+pub struct AppId(pub NonZeroU32);
 
 impl Display for AppId {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -184,5 +185,10 @@ mod tests {
         let log: SteamConnectionLog = text.parse().unwrap();
 
         assert_eq!(log.last, Some(SteamConnection::LoggingOff));
+    }
+
+    #[test]
+    fn an_app_id_of_zero_is_rejected() {
+        assert!(toml::Value::Integer(0).try_into::<AppId>().is_err());
     }
 }

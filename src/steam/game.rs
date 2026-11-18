@@ -17,7 +17,7 @@ impl Game {
         let steam_dir = SteamDir::from_dir(&steam.dir.join("root"))  // `root` links to the Steam install, which lists every library.
             .wrap_err_with(|| format!("failed to read Steam at {}", steam.dir.display()))?;
         let (app, library) = steam_dir
-            .find_app(app_id.0)
+            .find_app(app_id.0.get())
             .wrap_err_with(|| format!("failed to look up Steam app {app_id}"))?
             .ok_or_eyre(format!("Steam app {app_id} isn't installed"))?;
 

@@ -212,7 +212,7 @@ impl<'de> DeserializeSeed<'de> for ConfigDefaults {
 mod tests {
     use std::path::Path;
 
-    use crate::{instance::executable::ExecutablePlaceholders, steam::AppId};
+    use crate::instance::executable::ExecutablePlaceholders;
 
     use super::*;
 
@@ -250,7 +250,7 @@ mod tests {
         assert!(skyrim.enable);
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
-        assert_eq!(skyrim.app_id, AppId(489_830));
+        assert_eq!(skyrim.app_id.0.get(), 489_830);
         assert_eq!(
             skyrim.seeds.prefix[Path::new("users/steamuser/AppData/Local/LOOT/settings.toml")],
             Path::new("/home/user/mo2-seeds/loot-settings.toml")

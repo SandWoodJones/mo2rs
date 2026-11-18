@@ -12,23 +12,30 @@
               tree = lib.mkOption {
                 type = lib.types.nullOr lib.types.path;
                 default = null;
+                example = lib.literalExpression "./bethini-pie";
                 description = "The program's files, copied into each instance's `tools/<title>` directory. Null means none.";
               };
 
               binary = lib.mkOption {
                 type = lib.types.str;
+                example = "{tree}/Bethini.exe";
                 description = "The program started from the run menu.";
               };
 
               arguments = lib.mkOption {
                 type = lib.types.listOf lib.types.str;
                 default = [ ];
+                example = [
+                  "--game={game_name}"
+                  "--game-path={game}"
+                ];
                 description = "Arguments passed to the program.";
               };
 
               working_directory = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
                 default = null;
+                example = "{game}";
                 description = "The directory the program is started in. Null means `binary`'s parent directory.";
               };
 
@@ -53,6 +60,7 @@
               steam_app_id = lib.mkOption {
                 type = lib.types.nullOr lib.types.ints.u32;
                 default = null;
+                example = 489830;
                 description = "The Steam app id passed to the program as `SteamAppId`. Null means none.";
               };
             };

@@ -8,7 +8,8 @@ use serde::{Deserialize, Deserializer};
 
 use super::instance::executable::{Executable, ExecutableTitle};
 use super::instance::{
-    Instance, Keyed, nxm::NxmDomain, plugin::Plugin, prefix::Prefix, release::Release, seeds::Seeds,
+    Instance, Keyed, Slug, nxm::NxmDomain, plugin::Plugin, prefix::Prefix, release::Release,
+    seeds::Seeds,
 };
 use super::nexus::NexusKey;
 use super::steam::{AppId, Steam};
@@ -16,21 +17,18 @@ use super::steam::{AppId, Steam};
 #[derive(Debug, thiserror::Error)]
 enum ConfigError {
     #[error("instance {slug} lists plugin {name}, which [plugins] doesn't define")]
-    UndefinedPlugin { slug: String, name: String },
+    UndefinedPlugin { slug: Slug, name: String },
     #[error("instance {slug} lists executable {title}, which [executables] doesn't define")]
-    UndefinedExecutable {
-        slug: String,
-        title: ExecutableTitle,
-    },
+    UndefinedExecutable { slug: Slug, title: ExecutableTitle },
     #[error("instances {first} and {second} are both installed in {}", .dir.display())]
     SharedDir {
         dir: PathBuf,
-        first: String,
-        second: String,
+        first: Slug,
+        second: Slug,
     },
     #[error("instance {slug} seeds {} from both {first} and {second}", .path.display())]
     SharedSeed {
-        slug: String,
+        slug: Slug,
         path: PathBuf,
         first: String,
         second: String,
@@ -61,17 +59,17 @@ impl InstanceFile {
     /// Returns the instance with each plugin and executable it lists taken from the catalogs.
     fn resolve(
         self,
-        slug: &str,
+        slug: &Slug,
         plugins: &BTreeMap<String, Plugin>,
         executables: &BTreeMap<ExecutableTitle, Executable>,
     ) -> Result<Instance, ConfigError> {
         let plugins = Self::look_up(self.plugins, plugins, |name| ConfigError::UndefinedPlugin {
-            slug: slug.to_string(),
+            slug: slug.clone(),
             name,
         })?;
         let executables = Self::look_up(self.executables, executables, |title| {
             ConfigError::UndefinedExecutable {
-                slug: slug.to_string(),
+                slug: slug.clone(),
                 title,
             }
         })?;
@@ -123,7 +121,7 @@ struct ConfigFile {
     #[serde(default)]
     executables: BTreeMap<ExecutableTitle, Executable>,
     #[serde(default)]
-    instances: BTreeMap<String, InstanceFile>,
+    instances: BTreeMap<Slug, InstanceFile>,
 }
 
 impl ConfigFile {
@@ -194,7 +192,7 @@ pub struct Config {
     pub nexus: Option<NexusKey>,
     pub prefix: Prefix,
     /// Keyed by slug.
-    pub instances: BTreeMap<String, Instance>,
+    pub instances: BTreeMap<Slug, Instance>,
 }
 
 impl Config {
@@ -275,7 +273,7 @@ mod tests {
             ["Segoe UI", "MS Shell Dlg", "MS Shell Dlg 2"]
         );
 
-        let skyrim = &config.instances["skyrimspecialedition"];
+        let skyrim = &config.instances[&"skyrimspecialedition".parse::<Slug>().unwrap()];
         assert_eq!(skyrim.display_name, "Skyrim Special Edition");
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
         assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));

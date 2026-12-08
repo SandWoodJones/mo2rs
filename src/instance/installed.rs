@@ -5,7 +5,7 @@ use color_eyre::eyre::{self, Context, OptionExt};
 use etcetera::BaseStrategy;
 use serde::{Deserialize, Serialize};
 
-use super::Instance;
+use super::{Instance, Slug};
 
 /// The `installed.toml` record of every instance directory `mo2` has installed.
 #[derive(Default, Serialize, Deserialize)]
@@ -55,15 +55,16 @@ impl Installed {
     }
 
     /// Tears down each recorded instance that none of `instances` is installed in, returning the directories it failed on.
-    pub fn remove_stale(instances: &BTreeMap<String, Instance>) -> eyre::Result<Vec<PathBuf>> {
+    pub fn remove_stale(instances: &BTreeMap<Slug, Instance>) -> eyre::Result<Vec<PathBuf>> {
         let path = Self::path()?;
         let mut installed = Self::load(&path);
 
+        // Collects the `dir` of every instance in the config.
         let current: BTreeSet<&Path> = instances
             .values()
             .map(|instance| instance.dir.as_path())
             .collect();
-
+        // Keeps the recorded dirs that no instance in the config uses.
         let stale: Vec<PathBuf> = installed
             .dirs
             .iter()
@@ -78,7 +79,7 @@ impl Installed {
                 Ok(()) => {
                     installed.dirs.remove(&dir);
                 }
-                // a directory that failed stays recorded.
+                // A directory that failed stays recorded, so the next `launch` or `sync` retries it.
                 Err(error) => {
                     tracing::error!("failed to tear down {}: {error:#}", dir.display());
                     failed.push(dir);

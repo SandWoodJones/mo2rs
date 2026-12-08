@@ -12,10 +12,12 @@ pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::{env, iter, os::unix::process::CommandExt, process::Command};
 
 use color_eyre::eyre::{self, Context, eyre};
 use ini::ModOrganizerIni;
+use serde::Deserialize;
 
 use crate::files::{PathExt, links::Links};
 use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks, wine_path::WinePath};
@@ -38,6 +40,41 @@ pub struct Keyed<K, V> {
     pub value: V,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("slug {0:?} isn't only ASCII letters, digits, `-` and `_`")]
+pub struct SlugError(pub String);
+
+/// The key an instance is defined under in `[instances]` and launched by.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, derive_more::Display)]
+#[serde(try_from = "String")]
+pub struct Slug(String);
+
+impl TryFrom<String> for Slug {
+    type Error = SlugError;
+
+    fn try_from(slug: String) -> Result<Self, Self::Error> {
+        let valid = !slug.is_empty()
+            && slug
+                .chars()
+                .all(|char| char.is_ascii_alphanumeric() || char == '-' || char == '_');
+
+        if valid {
+            Ok(Self(slug))
+        } else {
+            Err(SlugError(slug))
+        }
+    }
+}
+
+// `clap` parses `mo2 launch`'s argument through `FromStr`.
+impl FromStr for Slug {
+    type Err = SlugError;
+
+    fn from_str(slug: &str) -> Result<Self, Self::Err> {
+        Self::try_from(slug.to_owned())
+    }
+}
+
 /// One Mod Organizer install, set up for one Steam game.
 pub struct Instance {
     pub display_name: String,
@@ -52,11 +89,12 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// The `.reg` file `install` writes the prefix's registry tweaks into before importing it.
     const TWEAKS_REG: &str = ".mo2-tweaks.reg";
     /// The symlink to `mo2` that Wine runs to open folders and text files from the prefix.
     const OPEN_LINK: &str = ".mo2-open";
 
-    /// winetricks verbs every MO2 prefix gets.
+    /// winetricks verbs installed into every MO2 prefix.
     const COMMON_TRICKS: [&str; 4] = ["win10", "arial", "fontsmooth=rgb", "vcrun2022"];
 
     /// Entries whose loss makes `sync` reinstall an instance it thinks is in sync.
@@ -92,11 +130,11 @@ impl Instance {
             .args(["--appid", &app_id])
             .arg(&exe)
             .args(url) // MO2 downloads a link it's started with, once it's up.
-            // Games launched by MO2 read these to attach to Steam
+            // Games launched by MO2 read these to attach to Steam.
             .env("SteamAppId", &app_id)
             .env("SteamGameId", &app_id)
             .current_dir(&self.dir)
-            .exec(); // swaps the running `mo2` process for protontricks-launch.
+            .exec(); // Swaps the running `mo2` process for protontricks-launch.
 
         // `exec` only returns if it failed.
         eyre::Report::new(error).wrap_err("failed to run protontricks-launch")
@@ -140,9 +178,10 @@ impl Instance {
             fonts: prefix.font_files(),
             prefix_seeds: seeds
                 .iter()
-                .flat_map(|seeds| seeds.prefix_files())
+                .flat_map(|seeds| seeds.prefix_files()) // Merges the prefix seeds of the instance and each plugin into one map.
                 .collect(),
             tools: ToolTrees::new(&self.executables),
+            // Joins `prefix`'s Qt and font keys with the keys that open folders and text files through `.mo2-open`.
             tweaks: format!(
                 "{prefix}\n{}",
                 OpenHandlers {
@@ -156,11 +195,12 @@ impl Instance {
             seeds.copy_into_profiles(&self.dir)?;
         }
 
-        // repoints `.mo2-open` at the running `mo2` every sync. The registry runs the symlink instead of `mo2` itself, so a new build doesn't reinstall the instance.
+        // Repoints `.mo2-open` at the running `mo2` every sync. The registry runs the symlink instead of `mo2` itself, so a new build doesn't reinstall the instance.
         let program = env::current_exe().wrap_err("failed to find the mo2 executable")?;
         Links {
             dir: self.dir.clone(),
         }
+        // `update` also deletes the links an earlier sync made that its second argument lists. `.mo2-open` is the only link and is never dropped, so `[]` lists none.
         .update(&BTreeMap::from([(Self::OPEN_LINK, program)]), [])?;
 
         let game = Game::find(steam, self.app_id)?;
@@ -168,10 +208,10 @@ impl Instance {
         let in_sync = !force
             && previous
                 .as_ref()
-                .is_some_and(|previous| previous.inputs == inputs)
-            && Self::OWNED.iter().all(|name| self.dir.join(name).exists());
+                .is_some_and(|previous| previous.inputs == inputs) // The last sync installed from these same `inputs`.
+            && Self::OWNED.iter().all(|name| self.dir.join(name).exists()); // Every `OWNED` entry is still in `dir`.
 
-        // an instance in sync keeps its stamp. Anything else is installed, from the previous stamp if there is one.
+        // An instance in sync keeps its stamp. Anything else is installed, from the previous stamp if there is one.
         let mut state = match previous {
             Some(previous) if in_sync => {
                 tracing::info!("already in sync");
@@ -179,10 +219,10 @@ impl Instance {
             }
             previous => self.install(release, prefix, &game, inputs, previous)?,
         };
-        // saved before the run menu, so a refused menu write doesn't redo the install next sync.
+        // Saved before the run menu, so a refused menu write doesn't redo the install next sync.
         state.save(&self.dir)?;
 
-        // run menu is written even when in sync, so declared entries edited in MO2 are put back.
+        // Run menu is written even when in sync, so declared entries edited in MO2 are put back.
         let placeholders = ExecutablePlaceholders {
             game_dir: game.dir,
             instance_dir: self.dir.clone(),
@@ -198,6 +238,7 @@ impl Instance {
             declared_exes,
             &state.executables,
         )?;
+        // Records the declared titles, so the next sync removes the run menu entry of a title dropped from the config.
         state.executables = self
             .executables
             .iter()
@@ -236,6 +277,7 @@ impl Instance {
         );
         tracing::info!("game at {}", game.dir.display());
 
+        // Unpacks the previous stamp's release links, plugin files, font links, run menu titles and tool directories.
         let (prev_linked, prev_plugins, prev_fonts, prev_executables, prev_tools) = previous
             .map(|state| {
                 (
@@ -246,14 +288,16 @@ impl Instance {
                     state.inputs.tools,
                 )
             })
-            .unwrap_or_default(); // all empty without a stamp.
+            .unwrap_or_default(); // Leaves every `prev_` value empty without a stamp.
 
         let plugins_dir = self.dir.join("plugins");
+        // Collects the names of the entries every plugin copies into `plugins_dir`.
         let mut copied_plugins = BTreeSet::new();
         for plugin in &self.plugins {
             copied_plugins.extend(plugin.value.entries()?);
         }
-        Plugin::remove_stale(&plugins_dir, prev_plugins, &copied_plugins)?; // runs before `link_release` so a release entry that a dropped plugin had replaced is copied back.
+        // `remove_stale` runs before `link_release`, so a release entry that a dropped plugin has replaced is copied back into `plugins_dir`.
+        Plugin::remove_stale(&plugins_dir, prev_plugins, &copied_plugins)?;
         let linked = release.link_release(&self.dir, prev_linked)?;
         for plugin in &self.plugins {
             tracing::info!("installing plugin {}", plugin.key);
@@ -306,13 +350,14 @@ impl Instance {
             return Ok(());
         }
 
-        // only a directory `sync` installed has a stamp, so any other directory is ignored.
+        // Only a directory `sync` installed has a stamp, so any other directory is ignored.
         eyre::ensure!(
             State::load(dir).is_some(),
             "{} isn't a Mod Organizer instance",
             dir.display()
         );
 
+        // Entries named in `KEPT` go to `kept`, the rest to `removable`
         let (kept, removable): (Vec<PathBuf>, Vec<PathBuf>) =
             dir.entries()?.into_iter().partition(|path| {
                 path.file_name()
@@ -353,7 +398,7 @@ impl Instance {
     /// The directory of each `ModOrganizer.exe` running under Wine.
     pub fn running_dirs() -> eyre::Result<Vec<PathBuf>> {
         let output = Command::new("pgrep")
-            .args(["-a", "-f", r"^Z:.*ModOrganizer\.exe"])
+            .args(["-a", "-f", r"^Z:.*ModOrganizer\.exe"]) // Anchors at `Z:`, where Wine's MO2 command line starts, so shells mentioning the pattern don't match.
             .output()
             .wrap_err("failed to run pgrep")?;
 
@@ -365,10 +410,10 @@ impl Instance {
 
     /// The instance directory in a `pgrep -a` line, like `/home/user/my games/sse` in `4242 Z:\home\user\my games\sse\ModOrganizer.exe nxm://...`.
     fn running_dir(line: &str) -> Option<PathBuf> {
-        let (_, command) = line.split_once(' ')?; // drops the pid.
+        let (_, command) = line.split_once(' ')?; // Drops the pid.
         let (dir, _) = command.split_once(r"\ModOrganizer.exe")?;
         let dir: WinePath = dir.parse().ok()?;
-        Some(dir.on_host(|_| None)) // turns `Z:\home\user\...` into `/home/user/...`.
+        Some(dir.on_host(|_| None)) // Turns `Z:\home\user\...` into `/home/user/...`.
     }
 }
 
@@ -384,5 +429,13 @@ mod tests {
             Instance::running_dir(line),
             Some(PathBuf::from("/home/user/my games/skyrim_se"))
         );
+    }
+
+    #[test]
+    fn a_slug_must_be_ascii_letters_digits_dashes_and_underscores() {
+        for slug in ["", "skyrim se", "../skyrim"] {
+            assert!(Slug::try_from(slug.to_string()).is_err());
+        }
+        assert!(Slug::try_from("skyrim_se-2".to_string()).is_ok());
     }
 }

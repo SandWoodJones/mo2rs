@@ -15,7 +15,7 @@ use color_eyre::eyre::{self, Context, OptionExt};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 use config::Config;
-use instance::{Instance, installed::Installed, nxm::NxmUrl};
+use instance::{Instance, Slug, installed::Installed, nxm::NxmUrl};
 use nexus::{FileId, api::Api, fetch::Fetch, mod_url::ModUrl};
 use notifications::Notifications;
 use steam::wine_path::WinePath;
@@ -26,7 +26,7 @@ enum Command {
     Launch {
         /// The instance to start, by its key in the config.
         #[arg(add = ArgValueCandidates::new(Cli::slugs))]
-        slug: String,
+        slug: Slug,
     },
     /// Installs every instance and tears down the ones removed from the config.
     Sync {
@@ -81,7 +81,12 @@ impl Cli {
             .skip_while(|arg| arg != "--") // Skips everything before `--`.
             .skip(1); // Skips `--` itself.
 
-        let path = Self::try_parse_from(line).ok().and_then(|cli| cli.config); // Takes `--config`from the line, or `None` if the line doesn't parse.
+        // Takes `--config`from the line, or `None` if the line doesn't parse.
+        let path = Self::command()
+            .ignore_errors(true) // Keeps parsing past the slug being typed, which can be empty or half a slug.
+            .try_get_matches_from(line)
+            .ok()
+            .and_then(|matches| matches.get_one::<PathBuf>("config").cloned());
         let Ok(config) = Config::load(path.as_deref()) else {
             return Vec::new();
         };
@@ -90,7 +95,7 @@ impl Cli {
             .instances
             .into_iter()
             .map(|(slug, instance)| {
-                CompletionCandidate::new(slug).help(Some(instance.display_name.into()))
+                CompletionCandidate::new(slug.to_string()).help(Some(instance.display_name.into()))
             })
             .collect()
     }
@@ -98,7 +103,7 @@ impl Cli {
     /// Syncs `instance`, tears down the instances removed from `config`, then starts `instance`'s MO2 with `url` as its argument when it's `Some`.
     fn start(
         config: &Config,
-        slug: &str,
+        slug: &Slug,
         instance: &Instance,
         url: Option<&NxmUrl>,
     ) -> eyre::Result<()> {
@@ -134,14 +139,14 @@ impl Cli {
                 Self::start(&config, &slug, instance, None)
             }
             Command::Sync { force } => {
-                let mut failed: Vec<&str> = Vec::new();
+                let mut failed: Vec<String> = Vec::new();
                 for (slug, instance) in &config.instances {
                     tracing::info!("syncing {slug}");
                     if let Err(error) =
                         instance.sync(&config.release, &config.prefix, &config.steam, force)
                     {
                         tracing::error!("failed to sync {slug}: {error:#}");
-                        failed.push(slug);
+                        failed.push(slug.to_string());
                     }
                 }
 

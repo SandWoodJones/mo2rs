@@ -14,15 +14,27 @@ use crate::steam::game::Game;
 pub struct FontNameError(pub String);
 
 /// The name a font is linked under in the prefix, a single Windows file name.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    derive_more::AsRef,
+    derive_more::Display,
+)]
 #[serde(try_from = "String")]
+#[as_ref(Path)]
 pub struct FontName(String);
 
 impl TryFrom<String> for FontName {
     type Error = FontNameError;
 
     fn try_from(name: String) -> Result<Self, Self::Error> {
-        // rejects the characters Windows forbids in file names.
+        // Rejects the characters Windows forbids in file names.
         if Path::new(&name).is_file_name()
             && !name.contains(['\\', '"', '<', '>', ':', '|', '?', '*'])
         {
@@ -30,18 +42,6 @@ impl TryFrom<String> for FontName {
         } else {
             Err(FontNameError(name))
         }
-    }
-}
-
-impl AsRef<Path> for FontName {
-    fn as_ref(&self) -> &Path {
-        Path::new(&self.0)
-    }
-}
-
-impl Display for FontName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
     }
 }
 
@@ -127,6 +127,7 @@ impl TryFrom<PrefixFile> for Prefix {
                     .to_owned(),
             )?;
 
+            // Rejects a second font with the same name, whose link would replace the first one's.
             match fonts.entry(name) {
                 btree_map::Entry::Occupied(entry) => {
                     return Err(PrefixError::Shared {
@@ -145,6 +146,7 @@ impl TryFrom<PrefixFile> for Prefix {
 
 impl fmt::Display for Prefix {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `QT_QPA_PLATFORM` makes MO2's Qt draw text with FreeType. The Chromium flags run MO2's web views in one unsandboxed process with smoother text.
         writedoc!(
             f,
             r#"
@@ -157,6 +159,8 @@ impl fmt::Display for Prefix {
                 [HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\Fonts]
             "#
         )?;
+
+        // Registers each font file under its family, like `"DejaVu Sans (TrueType)"="DejaVuSans.ttf"`.
         for (name, font) in &self.fonts {
             writeln!(f, r#""{} (TrueType)"="{name}""#, font.family)?;
         }
@@ -165,6 +169,8 @@ impl fmt::Display for Prefix {
             f,
             "\n[HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements]"
         )?;
+
+        // Points each Windows family a font replaces at the font's family, like `"Segoe UI"="DejaVu Sans"`.
         for font in self.fonts.values() {
             for family in &font.replaces {
                 writeln!(f, r#""{family}"="{}""#, font.family)?;
@@ -186,8 +192,8 @@ impl Display for OpenHandlers {
             .program
             .display()
             .to_string()
-            .replace('\\', r"\\") // escapes each `\`.
-            .replace('"', r#"\""#); // escapes each `"`.
+            .replace('\\', r"\\") // Escapes each `\`.
+            .replace('"', r#"\""#); // Escapes each `"`.
         let command = format!(r#"\"{program}\" open \"%1\""#);
 
         writedoc!(

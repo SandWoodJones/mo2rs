@@ -2,7 +2,6 @@ pub mod game;
 pub mod protontricks;
 pub mod wine_path;
 
-use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -14,7 +13,7 @@ use std::{
 use serde::Deserialize;
 use strum::EnumString;
 
-/// Where Steam keeps its pid file and client logs.
+/// The Steam client, found through the directory holding its pid file and logs.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Steam {
@@ -22,10 +21,10 @@ pub struct Steam {
 }
 
 impl Steam {
-    /// How long `mo2` waits for Steam to be ready before giving up on it.
+    /// The time `mo2` waits for Steam to log on. After that, `mo2` shows a warning and starts MO2 without Steam.
     const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 
-    /// Where the Steam client writes `steam.pid`.
+    /// Finds the Steam client in `home`'s `.steam` directory.
     pub fn in_home(home: &Path) -> Self {
         Self {
             dir: home.join(".steam"),
@@ -45,7 +44,7 @@ impl Steam {
             .arg("-silent")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0) // its own process group, so Ctrl-C doesn't reach Steam.
+            .process_group(0) // Starts Steam in its own process group, so a Ctrl-C in the terminal doesn't reach Steam.
             .spawn();
 
         match started {
@@ -70,6 +69,7 @@ impl Steam {
         }
     }
 
+    /// Polls once a second until Steam is ready, warning after `STARTUP_TIMEOUT`.
     fn wait_for_log_on(&self) {
         let waiting = Instant::now();
         while waiting.elapsed() < Self::STARTUP_TIMEOUT {
@@ -94,15 +94,14 @@ impl Steam {
     fn running(&self) -> bool {
         fs::read_to_string(self.dir.join("steam.pid"))
             .ok()
-            .and_then(|pid| pid.trim().parse::<u32>().ok())
-            .and_then(|pid| fs::read_to_string(format!("/proc/{pid}/comm")).ok())
-            .is_some_and(|name| name.trim() == "steam")
+            .and_then(|pid| pid.trim().parse::<u32>().ok()) // Parses the pid, skipping a file that holds no number.
+            .and_then(|pid| fs::read_to_string(format!("/proc/{pid}/comm")).ok()) // Reads the process's name, skipping a pid with no process.
+            .is_some_and(|name| name.trim() == "steam") // Rejects a stale `steam.pid` that points at another program.
     }
 
-    /// The client's `connection_log.txt`, if it can be read
+    /// The client's `connection_log.txt`, if it can be read.
     fn connection_log(&self) -> Option<SteamConnectionLog> {
         let bytes = fs::read(self.dir.join("root/logs/connection_log.txt")).ok()?;
-        // lossy, may not be valid UTF-8
         let Ok(log) = String::from_utf8_lossy(&bytes).parse();
         Some(log)
     }
@@ -129,9 +128,9 @@ struct SteamConnectionLog {
 }
 
 impl SteamConnectionLog {
-    /// Whether the last recorded state is Logged On, or no state is recorded
+    /// Whether the last recorded state is Logged On, or no state is recorded.
     const fn logged_on(&self) -> bool {
-        // a log with no states shouldn't hold up a launch
+        // A log with no states shouldn't hold up a launch.
         matches!(self.last, None | Some(SteamConnection::LoggedOn))
     }
 }
@@ -140,9 +139,10 @@ impl FromStr for SteamConnectionLog {
     type Err = Infallible;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
+        // Finds the last state the log records, reading from the newest line back.
         let last = text.lines().rev().find_map(|line| {
-            let (_, rest) = line.split_once("] [")?;
-            rest.split([',', ']']).next()?.parse().ok()
+            let (_, rest) = line.split_once("] [")?; // Drops the timestamp, skipping a line with no state.
+            rest.split([',', ']']).next()?.parse().ok() // Keeps the state name up to the first `,` or `]` and parses it, skipping an unknown state.
         });
 
         Ok(Self { last })
@@ -150,15 +150,9 @@ impl FromStr for SteamConnectionLog {
 }
 
 /// The number Steam uses as the identifier for a game or program.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-// read from `config.toml` as a plain integer
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, derive_more::Display)]
+// Read from `config.toml` as a plain integer.
 pub struct AppId(pub NonZeroU32);
-
-impl Display for AppId {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
 
 #[cfg(test)]
 mod tests {

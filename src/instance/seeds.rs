@@ -16,8 +16,9 @@ pub enum SeedPathError {
 }
 
 /// A seed's path inside the directory it's copied into, which can't lead out of it.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, derive_more::AsRef)]
 #[serde(try_from = "PathBuf")]
+#[as_ref(Path)]
 pub struct SeedPath(PathBuf);
 
 impl TryFrom<PathBuf> for SeedPath {
@@ -34,12 +35,6 @@ impl TryFrom<PathBuf> for SeedPath {
         } else {
             Ok(Self(path))
         }
-    }
-}
-
-impl AsRef<Path> for SeedPath {
-    fn as_ref(&self) -> &Path {
-        &self.0
     }
 }
 

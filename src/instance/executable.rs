@@ -1,4 +1,3 @@
-use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::{borrow::Borrow, iter};
 
@@ -14,8 +13,20 @@ use super::{InstanceDir, ini::IniValue, run_menu::entry::RunMenuEntry};
 pub struct ExecutableTitleError(pub String);
 
 /// The title an executable is defined under in `[executables]` and listed by in an instance.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    derive_more::AsRef,
+    derive_more::Display,
+)]
 #[serde(try_from = "String")]
+#[as_ref(str)]
 pub struct ExecutableTitle(String);
 
 impl TryFrom<String> for ExecutableTitle {
@@ -27,18 +38,6 @@ impl TryFrom<String> for ExecutableTitle {
         } else {
             Err(ExecutableTitleError(title))
         }
-    }
-}
-
-impl AsRef<str> for ExecutableTitle {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Display for ExecutableTitle {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
     }
 }
 

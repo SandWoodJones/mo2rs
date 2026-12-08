@@ -1,10 +1,9 @@
-use std::fmt::{self, Display, Formatter};
 use std::{ffi::OsStr, str::FromStr};
 
 use serde::Deserialize;
 
 /// The lowercase name Nexus Mods gives a game in its links, like `skyrimspecialedition`.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, derive_more::Display)]
 #[serde(from = "String")]
 pub struct NxmDomain(String);
 
@@ -14,19 +13,15 @@ impl From<String> for NxmDomain {
     }
 }
 
-impl Display for NxmDomain {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 #[error("{0} isn't an nxm:// link")]
 pub struct NxmUrlError(pub String);
 
 /// A mod manager download link from Nexus Mods, like `nxm://skyrimspecialedition/mods/.../files/...`.
-#[derive(Clone)]
+#[derive(Clone, derive_more::AsRef)]
 pub struct NxmUrl {
+    // Passes the link to `Command` as an argument or environment value.
+    #[as_ref(OsStr)]
     url: String,
     domain: NxmDomain,
 }
@@ -41,23 +36,17 @@ impl FromStr for NxmUrl {
     type Err = NxmUrlError;
 
     fn from_str(url: &str) -> Result<Self, Self::Err> {
-        // text between `nxm://` and the next `/`.
+        // Text between `nxm://` and the next `/`, like `skyrimspecialedition` in `nxm://skyrimspecialedition/mods/12604`.
         let domain = url
             .strip_prefix("nxm://")
             .and_then(|rest| rest.split('/').next())
-            .filter(|domain| !domain.is_empty())
+            .filter(|domain| !domain.is_empty()) // Rejects a link with no domain.
             .ok_or_else(|| NxmUrlError(url.to_string()))?;
 
         Ok(Self {
             url: url.to_string(),
             domain: NxmDomain::from(domain.to_string()),
         })
-    }
-}
-
-impl AsRef<OsStr> for NxmUrl {
-    fn as_ref(&self) -> &OsStr {
-        self.url.as_ref()
     }
 }
 

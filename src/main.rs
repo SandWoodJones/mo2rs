@@ -1,6 +1,7 @@
 mod config;
 mod files;
 mod instance;
+mod nexus;
 mod notifications;
 mod steam;
 
@@ -15,6 +16,7 @@ use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitEx
 
 use config::Config;
 use instance::{Instance, installed::Installed, nxm::NxmUrl};
+use nexus::{FileId, api::Api, fetch::Fetch, mod_url::ModUrl};
 use notifications::Notifications;
 use steam::wine_path::WinePath;
 
@@ -22,6 +24,7 @@ use steam::wine_path::WinePath;
 enum Command {
     /// Syncs an instance and starts it in its game's Proton prefix, starting Steam first if needed.
     Launch {
+        /// The instance to start, by its key in the config.
         #[arg(add = ArgValueCandidates::new(Cli::slugs))]
         slug: String,
     },
@@ -34,6 +37,14 @@ enum Command {
     /// Hands an `nxm://` link to the instance whose `nxm_domains` list the link's game, starting that instance's MO2 if no MO2 is running.
     #[command(hide = true)]
     Nxm { url: NxmUrl },
+    /// Prints the ids, sanitized name and hash that pin a Nexus Mods file for download, picking the mod's one main file by default.
+    Nexus {
+        /// The mod's page, like `https://www.nexusmods.com/skyrimspecialedition/mods/17230`.
+        url: ModUrl,
+        /// Print the file with this id instead of the mod's main file.
+        #[arg(long)]
+        file_id: Option<FileId>,
+    },
     /// Checks the config file without changing anything.
     Check,
     /// Opens a path from a Proton prefix with the host's default program.
@@ -65,12 +76,12 @@ impl Cli {
 
     /// Each instance's slug, described by its display name, or none if the config can't be read.
     fn slugs() -> Vec<CompletionCandidate> {
-        // the words of the line being completed, like `mo2 --config foo.toml launch sk`.
+        // The words of the line being completed, like `mo2 --config foo.toml launch sk`.
         let line = env::args_os()
-            .skip_while(|arg| arg != "--") // skips everything before `--`.
-            .skip(1); // skips `--` itself.
+            .skip_while(|arg| arg != "--") // Skips everything before `--`.
+            .skip(1); // Skips `--` itself.
 
-        let path = Self::try_parse_from(line).ok().and_then(|cli| cli.config);
+        let path = Self::try_parse_from(line).ok().and_then(|cli| cli.config); // Takes `--config`from the line, or `None` if the line doesn't parse.
         let Ok(config) = Config::load(path.as_deref()) else {
             return Vec::new();
         };
@@ -96,6 +107,7 @@ impl Cli {
             .wrap_err(format!("failed to sync {slug}"))?;
 
         Installed::remove_stale(&config.instances)?;
+        // `launch` only returns if it failed to turn this process into MO2.
         Err(instance.launch(&config.steam, url)).wrap_err(format!("failed to launch {slug}"))
     }
 
@@ -133,7 +145,7 @@ impl Cli {
                     }
                 }
 
-                let stale = Installed::remove_stale(&config.instances)?;
+                let stale = Installed::remove_stale(&config.instances)?; // The dirs `remove_stale` couldn't tear down yet, retried on the next run.
 
                 eyre::ensure!(failed.is_empty(), "failed to sync {}", failed.join(", "));
                 eyre::ensure!(
@@ -144,7 +156,7 @@ impl Cli {
                 Ok(())
             }
             Command::Nxm { url } => {
-                // a running MO2 takes the link only if its instance downloads the link's game.
+                // A running MO2 takes the link only if its instance downloads the link's game.
                 if let Some(dir) = Instance::running_dirs()?.first() {
                     let instance = config
                         .instances
@@ -158,7 +170,7 @@ impl Cli {
                     return instance.forward(&url);
                 }
 
-                // with none running, the first instance by slug starts with the link.
+                // With none running, the first instance by slug starts with the link.
                 let (slug, instance) = config
                     .instances
                     .iter()
@@ -167,17 +179,28 @@ impl Cli {
 
                 Self::start(&config, slug, instance, Some(&url))
             }
+            Command::Nexus { url, file_id } => {
+                let key = config
+                    .nexus
+                    .as_ref()
+                    .ok_or_eyre("the config has no [nexus] section")?;
+                let api = Api::try_from(key).wrap_err("failed to read the Nexus Mods API key")?;
+
+                // The result is the command's output, so it goes to stdout.
+                println!("{}", Fetch::resolve(&api, url, file_id)?);
+                Ok(())
+            }
             Command::Check => {
                 tracing::info!("the config is valid");
                 Ok(())
             }
-            Command::Open { .. } => Ok(()),
+            Command::Open { .. } => Ok(()), // `open` already ran at the top of `run`, before the config is loaded, so a broken config can't stop Wine from opening files.
         }
     }
 }
 
 fn main() -> eyre::Result<()> {
-    // the shell's completion script runs `mo2` with `COMPLETE` set, `complete` then prints the candidates and exits.
+    // The shell's completion script runs `mo2` with `COMPLETE` set, `complete` then prints the candidates and exits.
     CompleteEnv::with_factory(Cli::command).complete();
     color_eyre::install()?;
 
@@ -197,11 +220,12 @@ fn main() -> eyre::Result<()> {
                 .with_target(false)
                 .fmt_fields(fields),
         )
-        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,mo2=info")))
-        .with((!terminal).then_some(Notifications))
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,mo2=info"))) // `RUST_LOG` when set, else warnings plus `mo2`'s info.
+        .with((!terminal).then_some(Notifications)) // Adds desktop notifications only when stderr isn't a terminal.
         .init();
 
     let result = Cli::parse().run();
+    // Repeats the error as a notification, since there's no terminal to show it.
     if let Err(error) = &result
         && !terminal
     {

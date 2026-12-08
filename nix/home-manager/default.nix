@@ -4,6 +4,7 @@
     ./release.nix
     ./settings.nix
     ./steam.nix
+    ./nexus.nix
     ./prefix.nix
     ./plugins.nix
     ./executables.nix

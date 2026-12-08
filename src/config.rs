@@ -10,6 +10,7 @@ use super::instance::executable::{Executable, ExecutableTitle};
 use super::instance::{
     Instance, Keyed, nxm::NxmDomain, plugin::Plugin, prefix::Prefix, release::Release, seeds::Seeds,
 };
+use super::nexus::NexusKey;
 use super::steam::{AppId, Steam};
 
 #[derive(Debug, thiserror::Error)]
@@ -57,7 +58,7 @@ struct InstanceFile {
 }
 
 impl InstanceFile {
-    /// The instance, with each plugin and executable it lists taken from the catalogs.
+    /// Returns the instance with each plugin and executable it lists taken from the catalogs.
     fn resolve(
         self,
         slug: &str,
@@ -96,7 +97,7 @@ impl InstanceFile {
         undefined: impl Fn(K) -> ConfigError,
     ) -> Result<Vec<Keyed<K, V>>, ConfigError> {
         keys.into_iter()
-            // a key the catalog has becomes its entry, one it lacks becomes an error.
+            // A key the catalog has becomes its entry, one it lacks becomes an error.
             .map(|key| match catalog.get(&key) {
                 Some(value) => Ok(Keyed {
                     key,
@@ -104,11 +105,11 @@ impl InstanceFile {
                 }),
                 None => Err(undefined(key)),
             })
-            .collect() // all the entries, or the first error.
+            .collect() // All the entries, or the first error.
     }
 }
 
-/// `config.toml` as written before unseriazable defaults.
+/// `config.toml` as written, before home-directory defaults.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
@@ -116,6 +117,7 @@ struct ConfigFile {
     #[serde(default)]
     prefix: Prefix,
     steam: Option<Steam>,
+    nexus: Option<NexusKey>,
     #[serde(default)]
     plugins: BTreeMap<String, Plugin>,
     #[serde(default)]
@@ -125,15 +127,15 @@ struct ConfigFile {
 }
 
 impl ConfigFile {
-    /// Resolves each instance against the catalog entries it lists.
+    /// Builds the `Config`, resolving each instance's catalog entries and checking the rules between instances.
     fn into_config(self, home: &Path) -> Result<Config, ConfigError> {
         let mut instances = BTreeMap::new();
-        let mut dirs = BTreeMap::new();
+        let mut dirs = BTreeMap::new(); // Maps each instance's `dir` to its slug.
 
         for (slug, instance) in self.instances {
             let instance = instance.resolve(&slug, &self.plugins, &self.executables)?;
 
-            // `insert` returns the instance already installed in this directory if there is one.
+            // `insert` returns the instance already in this `dir`, if there is one.
             if let Some(first) = dirs.insert(instance.dir.clone(), slug.clone()) {
                 return Err(ConfigError::SharedDir {
                     dir: instance.dir,
@@ -142,7 +144,7 @@ impl ConfigFile {
                 });
             }
 
-            // the instance's own seeds, then each plugin's, with the source name `SharedSeed` reports.
+            // Pairs the instance's own seeds, then each plugin's, with the source name `SharedSeed` reports.
             let sources = iter::once((String::from("the instance"), &instance.seeds)).chain(
                 instance
                     .plugins
@@ -150,11 +152,11 @@ impl ConfigFile {
                     .map(|plugin| (format!("plugin {}", plugin.key), &plugin.value.seeds)),
             );
 
-            // prefix and profile seeds are copied into different directories, so each gets its own map mapping a seed path to the source that seeds it.
+            // Prefix and profile seeds are copied into different directories, so each gets its own map from a seed path to its source.
             let mut prefix = BTreeMap::new();
             let mut profile = BTreeMap::new();
             for (source, seeds) in sources {
-                // checks this source's prefix seeds against `prefix`, then its profile seeds against `profile`.
+                // Checks this source's prefix seeds against `prefix`, then its profile seeds against `profile`.
                 for (owners, paths) in
                     [(&mut prefix, &seeds.prefix), (&mut profile, &seeds.profile)]
                 {
@@ -178,6 +180,7 @@ impl ConfigFile {
         Ok(Config {
             release: self.release,
             steam: self.steam.unwrap_or_else(|| Steam::in_home(home)),
+            nexus: self.nexus,
             prefix: self.prefix,
             instances,
         })
@@ -188,6 +191,7 @@ impl ConfigFile {
 pub struct Config {
     pub release: Release,
     pub steam: Steam,
+    pub nexus: Option<NexusKey>,
     pub prefix: Prefix,
     /// Keyed by slug.
     pub instances: BTreeMap<String, Instance>,
@@ -209,15 +213,17 @@ impl Config {
         );
         let text = fs_err::read_to_string(&path)?;
         toml::Deserializer::parse(&text)
-            .and_then(|deserializer| defaults.deserialize(deserializer))
+            .and_then(|deserializer| defaults.deserialize(deserializer)) // Parses into a `ConfigFile`, then `into_config` fills in home-directory defaults.
             .wrap_err_with(|| format!("failed to parse {}", path.display()))
     }
 }
 
+/// The defaults for `config.toml` that depend on the user's home directory.
 pub struct ConfigDefaults {
     pub home: PathBuf,
 }
 
+// Parses `config.toml` given the home directory, since plain `Deserialize` takes no arguments.
 impl<'de> DeserializeSeed<'de> for ConfigDefaults {
     type Value = Config;
 
@@ -258,6 +264,9 @@ mod tests {
         assert_eq!(config.release.version, "2.5.2");
         assert_eq!(config.release.tree, Path::new("/opt/modorganizer2/2.5.2"));
         assert_eq!(config.steam.dir, Path::new("/home/user/.steam"));
+        assert!(
+            matches!(&config.nexus, Some(NexusKey::KeyFile(path)) if path == Path::new("/home/user/secrets/nexus-api-key"))
+        );
 
         let dejavu = &config.prefix.fonts["DejaVuSans.ttf"];
         assert_eq!(dejavu.family, "DejaVu Sans");

@@ -8,6 +8,13 @@ tree = "/opt/modorganizer2/2.5.2"
 [steam]
 dir = "/home/user/.steam"
 
+# The Nexus Mods personal API key used by `mo2 nexus`, given by exactly one of `key_file` and `key`. Defaults to none.
+[nexus]
+# The file holding the key.
+key_file = "/home/user/secrets/nexus-api-key"
+# The key itself, written into the config.
+# key = "your-personal-api-key"
+
 # A font installed into every instance's Proton prefix. Defaults to none.
 [[prefix.fonts]]
 # The font file, linked into the prefix's Windows fonts directory.

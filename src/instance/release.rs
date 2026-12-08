@@ -7,6 +7,8 @@ use serde::Deserialize;
 
 use crate::files::{FileName, PathExt, links::Links};
 
+use super::InstanceDir;
+
 /// The Mod Organizer build every instance is installed from.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,7 +24,7 @@ impl Release {
 
     /// Entries `sync` seeds instead of linking.
     const SEEDED: [&str; 2] = [Self::MOD_ORGANIZER_INI, Self::NXM_HANDLER_INI];
-    /// Entries `install` copies as they're written to.
+    /// Entries MO2 writes to, which `link_release` copies instead of linking.
     const COPIED: [&str; 3] = ["plugins", Self::MOD_ORGANIZER_EXE, "nxmhandler.exe"];
 
     /// Seeds `nxmhandler.ini` into each of `dirs` unless one is already there.
@@ -46,15 +48,16 @@ impl Release {
         Ok(())
     }
 
-    /// Links this release into `dir`, copying what Mod Organizer writes to, and returns the names it linked.
+    /// Links the release into `dir`, copying what Mod Organizer writes to, and returns the names it linked.
     pub fn link_release(
         &self,
-        dir: &Path,
+        dir: &InstanceDir,
         previous: BTreeSet<FileName>,
     ) -> io::Result<BTreeSet<FileName>> {
         tracing::info!("linking Mod Organizer {}", self.version);
         fs_err::create_dir_all(dir)?;
 
+        // Maps each name to link to its file in the release tree.
         let mut targets = BTreeMap::new();
         for entry in fs_err::read_dir(&self.tree)? {
             let entry = entry?;
@@ -69,7 +72,7 @@ impl Release {
                 continue;
             }
 
-            // a link into a read-only tree can't be written through so the file is copied.
+            // A link into a read-only tree can't be written through so the file is copied.
             if Self::COPIED
                 .iter()
                 .any(|copied| name.as_ref() == Path::new(copied))

@@ -5,13 +5,13 @@ use color_eyre::eyre::{self, Context, OptionExt};
 use etcetera::BaseStrategy;
 use serde::{Deserialize, Serialize};
 
-use super::{Instance, Slug};
+use super::{Instance, InstanceDir, Slug};
 
 /// The `installed.toml` record of every instance directory `mo2` has installed.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Installed {
-    dirs: BTreeSet<PathBuf>,
+    dirs: BTreeSet<InstanceDir>,
 }
 
 impl Installed {
@@ -46,7 +46,7 @@ impl Installed {
     }
 
     /// Records the instance at `dir` as installed.
-    pub fn record(dir: PathBuf) -> eyre::Result<()> {
+    pub fn record(dir: InstanceDir) -> eyre::Result<()> {
         let path = Self::path()?;
         let mut installed = Self::load(&path);
         installed.dirs.insert(dir);
@@ -55,20 +55,18 @@ impl Installed {
     }
 
     /// Tears down each recorded instance that none of `instances` is installed in, returning the directories it failed on.
-    pub fn remove_stale(instances: &BTreeMap<Slug, Instance>) -> eyre::Result<Vec<PathBuf>> {
+    pub fn remove_stale(instances: &BTreeMap<Slug, Instance>) -> eyre::Result<Vec<InstanceDir>> {
         let path = Self::path()?;
         let mut installed = Self::load(&path);
 
         // Collects the `dir` of every instance in the config.
-        let current: BTreeSet<&Path> = instances
-            .values()
-            .map(|instance| instance.dir.as_path())
-            .collect();
+        let current: BTreeSet<&InstanceDir> =
+            instances.values().map(|instance| &instance.dir).collect();
         // Keeps the recorded dirs that no instance in the config uses.
-        let stale: Vec<PathBuf> = installed
+        let stale: Vec<InstanceDir> = installed
             .dirs
             .iter()
-            .filter(|dir| !current.contains(dir.as_path()))
+            .filter(|dir| !current.contains(dir))
             .cloned()
             .collect();
 

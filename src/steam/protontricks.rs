@@ -2,7 +2,7 @@ use std::{env, path::Path, process::Command};
 
 use color_eyre::eyre::{self, Context};
 
-use crate::instance::nxm::NxmUrl;
+use crate::instance::{InstanceDir, nxm::NxmUrl};
 
 use super::AppId;
 
@@ -15,6 +15,7 @@ impl Protontricks {
     /// Installs winetricks `verbs` into the prefix.
     pub fn install(&self, verbs: &[String]) -> eyre::Result<()> {
         let status = Self::command()
+            // `--no-bwrap` runs winetricks outside the Steam Runtime's bubblewrap container.
             .args(["--no-bwrap", &self.app_id.to_string(), "-q"])
             .args(verbs)
             .status()
@@ -31,7 +32,7 @@ impl Protontricks {
     /// Imports the `.reg` file at `path` into the prefix's registry.
     pub fn import_registry(&self, path: &Path) -> eyre::Result<()> {
         let status = Self::command()
-            // path goes through the environment to avoid the need for quoting.
+            // The path goes through the environment to avoid the need for quoting.
             .args(["-c", r#"wine regedit /S "Z:$MO2_REGISTRY_FILE""#])
             .arg(self.app_id.to_string())
             .env("MO2_REGISTRY_FILE", path)
@@ -47,9 +48,9 @@ impl Protontricks {
     }
 
     /// Runs `ModOrganizer.exe` from `dir` with `url`, which passes the link to the MO2 already running there and exits.
-    pub fn forward(&self, dir: &Path, url: &NxmUrl) -> eyre::Result<()> {
+    pub fn forward(&self, dir: &InstanceDir, url: &NxmUrl) -> eyre::Result<()> {
         let status = Self::command()
-            // directory and link go through the environment to avoid the need for quoting.
+            // The directory and link go through the environment to avoid the need for quoting.
             .args(["-c", r#"cd "$MO2_DIR" && wine ModOrganizer.exe "$MO2_URL""#])
             .arg(self.app_id.to_string())
             .env("MO2_DIR", dir)

@@ -1,12 +1,11 @@
-use std::path::{Path, PathBuf};
-use std::{collections::BTreeMap, io};
+use std::{collections::BTreeMap, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::files::PathExt;
 
-use super::Keyed;
 use super::executable::{Executable, ExecutableTitle};
+use super::{InstanceDir, Keyed};
 
 /// An instance's executable trees, keyed by title.
 #[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,14 +22,14 @@ impl ToolTrees {
                     executable
                         .value
                         .tree()
-                        .map(|tree| (executable.key.clone(), tree.to_path_buf())) // skips executables without a tree.
+                        .map(|tree| (executable.key.clone(), tree.to_path_buf())) // Skips executables without a tree.
                 })
                 .collect(),
         )
     }
 
     /// Copies each tree into its directory under `instance_dir`, writable by its owner.
-    pub fn copy_into(&self, instance_dir: &Path) -> io::Result<()> {
+    pub fn copy_into(&self, instance_dir: &InstanceDir) -> io::Result<()> {
         for (title, tree) in &self.0 {
             tracing::info!("installing tool {title}");
             tree.copy_writable(&Executable::tree_dir(instance_dir, title))?;
@@ -40,7 +39,7 @@ impl ToolTrees {
     }
 
     /// Removes the tool directories under `instance_dir` for titles only `previous` has.
-    pub fn remove_stale(&self, instance_dir: &Path, previous: &Self) -> io::Result<()> {
+    pub fn remove_stale(&self, instance_dir: &InstanceDir, previous: &Self) -> io::Result<()> {
         for title in previous
             .0
             .keys()

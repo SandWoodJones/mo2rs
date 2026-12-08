@@ -5,6 +5,8 @@ use serde::Deserialize;
 
 use crate::{files::PathExt, steam::game::Game};
 
+use super::InstanceDir;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SeedPathError {
     #[error("seed path {} is absolute", .0.display())]
@@ -41,7 +43,7 @@ impl AsRef<Path> for SeedPath {
     }
 }
 
-// lets a map keyed by `SeedPath` be looked up with a `&Path`.
+// Makes a map keyed by `SeedPath` searchable with a `&Path`.
 impl Borrow<Path> for SeedPath {
     fn borrow(&self) -> &Path {
         &self.0
@@ -65,7 +67,7 @@ impl Seeds {
     pub fn prefix_files(&self) -> BTreeMap<PathBuf, PathBuf> {
         self.prefix
             .iter()
-            .map(|(path, file)| (path.as_ref().to_path_buf(), file.clone()))
+            .map(|(path, file)| (path.as_ref().to_path_buf(), file.clone())) // Turns each `SeedPath` key into a plain `PathBuf` for the stamp.
             .collect()
     }
 
@@ -75,7 +77,7 @@ impl Seeds {
     }
 
     /// Copies the profile seeds into every profile of the instance in `dir`.
-    pub fn copy_into_profiles(&self, dir: &Path) -> io::Result<()> {
+    pub fn copy_into_profiles(&self, dir: &InstanceDir) -> io::Result<()> {
         for profile in dir.join("profiles").entries()? {
             if profile.is_dir() {
                 Self::copy_into(&self.profile, &profile)?;
@@ -84,6 +86,7 @@ impl Seeds {
         Ok(())
     }
 
+    /// Copies each of `seeds` to its path under `dir`, unless the path is occupied by something else.
     fn copy_into(seeds: &BTreeMap<SeedPath, PathBuf>, dir: &Path) -> io::Result<()> {
         for (path, file) in seeds {
             dir.join(path).seed_with(|path| file.copy_writable(path))?;

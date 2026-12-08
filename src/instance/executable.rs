@@ -7,7 +7,7 @@ use serde_inline_default::serde_inline_default;
 
 use crate::{files::PathExt, steam::AppId};
 
-use super::{ini::IniValue, run_menu::entry::RunMenuEntry};
+use super::{InstanceDir, ini::IniValue, run_menu::entry::RunMenuEntry};
 
 #[derive(Debug, thiserror::Error)]
 #[error("executable title {0:?} isn't a single directory name")]
@@ -42,7 +42,7 @@ impl Display for ExecutableTitle {
     }
 }
 
-// lets a map keyed by title be looked up with a plain `&str`
+// Makes a map keyed by title searchable with a plain `&str`.
 impl Borrow<str> for ExecutableTitle {
     fn borrow(&self) -> &str {
         &self.0
@@ -52,7 +52,7 @@ impl Borrow<str> for ExecutableTitle {
 /// The values `{game}`, `{instance}` and `{game_name}` expand to in an executable.
 pub struct ExecutablePlaceholders {
     pub game_dir: PathBuf,
-    pub instance_dir: PathBuf,
+    pub instance_dir: InstanceDir,
     pub game_name: String,
 }
 
@@ -77,7 +77,7 @@ impl ExecutablePlaceholders {
 
     /// `value` expanded as a path, as Wine sees it.
     fn path(&self, value: &str, tree_dir: Option<&Path>) -> String {
-        Self::wine_path(&self.expand(value, tree_dir))
+        Self::wine_path(&self.expand(value, tree_dir)) // Turns a Linux path written without a placeholder into a Wine path: `/opt/loot/loot.exe` into `Z:/opt/loot/loot.exe`.
     }
 
     // Wine's `Z:` drive is the Linux root.
@@ -124,7 +124,7 @@ pub struct Executable(ExecutableFile);
 
 impl Executable {
     /// The directory under `instance_dir` that a program's tree is copied into.
-    pub fn tree_dir(instance_dir: &Path, title: &ExecutableTitle) -> PathBuf {
+    pub fn tree_dir(instance_dir: &InstanceDir, title: &ExecutableTitle) -> PathBuf {
         instance_dir.join("tools").join(&title.0)
     }
 
@@ -133,13 +133,13 @@ impl Executable {
         self.0.tree.as_deref()
     }
 
-    /// This program's run menu entry, titled `title`.
+    /// The program's run menu entry, titled `title`.
     pub fn entry(
         &self,
         title: &ExecutableTitle,
         placeholders: &ExecutablePlaceholders,
     ) -> RunMenuEntry {
-        // falls back to `binary`'s parent directory, or none if `binary` has no parent.
+        // Falls back to `binary`'s parent directory, or none if `binary` has no parent.
         let working_directory = self.0.working_directory.clone().unwrap_or_else(|| {
             Path::new(&self.0.binary)
                 .parent()
@@ -147,6 +147,7 @@ impl Executable {
                 .unwrap_or_default()
         });
 
+        // The program's `tools/<title>` directory, or `None` when `tree` is missing.
         let tree_dir = self
             .0
             .tree
@@ -158,7 +159,7 @@ impl Executable {
             .arguments
             .iter()
             .map(|argument| placeholders.expand(argument, tree_dir.as_deref()))
-            // arguments become one command line, so arguments with spaces are quoted.
+            // Arguments become one command line, so arguments with spaces are quoted.
             .map(|argument| {
                 if argument.contains(' ') {
                     format!("\"{argument}\"")
@@ -183,7 +184,7 @@ impl Executable {
                         .steam_app_id
                         .map(|id| id.to_string())
                         .unwrap_or_default(),
-                ), // empty when the program gets no app id.
+                ), // Empty when the program gets no app id.
             ),
             ("title", IniValue::from(title.as_ref())),
             ("toolbar", IniValue::from(self.0.toolbar.to_string())),
@@ -199,13 +200,13 @@ impl TryFrom<ExecutableFile> for Executable {
     type Error = ExecutableError;
 
     fn try_from(file: ExecutableFile) -> Result<Self, Self::Error> {
-        // the name between the braces of each placeholder, like `game_name` in `--game={game_name}`.
+        // The name between the braces of each placeholder, like `game_name` in `--game={game_name}`.
         let names = iter::once(&file.binary)
             .chain(&file.arguments)
             .chain(&file.working_directory)
-            .flat_map(|value| value.split('{').skip(1)) // splits each value at every `{`, keeping `<placeholder>}`.
-            .filter_map(|after| after.split_once('}')) // cuts each piece at the first `}`, skipping a `{` that is never closed.
-            .map(|(name, _)| name); // keeps the placeholder name before the `}`.
+            .flat_map(|value| value.split('{').skip(1)) // Splits each value at every `{`, keeping `<placeholder>}`.
+            .filter_map(|after| after.split_once('}')) // Cuts each piece at the first `}`, skipping a `{` that is never closed.
+            .map(|(name, _)| name); // Keeps the placeholder name before the `}`.
 
         for name in names {
             match name {
@@ -230,7 +231,8 @@ mod tests {
             game_dir: PathBuf::from(
                 "/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition",
             ),
-            instance_dir: PathBuf::from("/home/user/games/mo2/skyrim_se"),
+            instance_dir: InstanceDir::try_from(PathBuf::from("/home/user/games/mo2/skyrim_se"))
+                .unwrap(),
             game_name: "Skyrim Special Edition".to_string(),
         }
     }

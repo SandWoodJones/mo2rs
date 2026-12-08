@@ -11,13 +11,13 @@ mod state;
 pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::{env, iter, os::unix::process::CommandExt, process::Command};
+use std::{
+    env, iter, os::unix::process::CommandExt, path::PathBuf, process::Command, str::FromStr,
+};
 
 use color_eyre::eyre::{self, Context, eyre};
 use ini::ModOrganizerIni;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::files::{PathExt, links::Links};
 use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks, wine_path::WinePath};
@@ -75,11 +75,44 @@ impl FromStr for Slug {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("instance dir {} isn't absolute", .0.display())]
+pub struct InstanceDirError(pub PathBuf);
+
+/// The absolute directory an instance's Mod Organizer is installed into.
+#[derive(
+    Clone,
+    Debug,
+    PartialOrd,
+    Ord,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    derive_more::Deref,
+    derive_more::AsRef,
+)]
+#[serde(try_from = "PathBuf")]
+#[as_ref(forward)]
+pub struct InstanceDir(PathBuf);
+
+impl TryFrom<PathBuf> for InstanceDir {
+    type Error = InstanceDirError;
+
+    fn try_from(dir: PathBuf) -> Result<Self, Self::Error> {
+        if dir.is_absolute() {
+            Ok(Self(dir))
+        } else {
+            Err(InstanceDirError(dir))
+        }
+    }
+}
+
 /// One Mod Organizer install, set up for one Steam game.
 pub struct Instance {
     pub display_name: String,
     pub game_name: String,
-    pub dir: PathBuf,
+    pub dir: InstanceDir,
     pub app_id: AppId,
     pub tricks: Vec<String>,
     pub plugins: Vec<Keyed<String, Plugin>>,
@@ -198,7 +231,7 @@ impl Instance {
         // Repoints `.mo2-open` at the running `mo2` every sync. The registry runs the symlink instead of `mo2` itself, so a new build doesn't reinstall the instance.
         let program = env::current_exe().wrap_err("failed to find the mo2 executable")?;
         Links {
-            dir: self.dir.clone(),
+            dir: self.dir.to_path_buf(),
         }
         // `update` also deletes the links an earlier sync made that its second argument lists. `.mo2-open` is the only link and is never dropped, so `[]` lists none.
         .update(&BTreeMap::from([(Self::OPEN_LINK, program)]), [])?;
@@ -345,7 +378,7 @@ impl Instance {
     }
 
     /// Deletes everything in the instance at `dir` that `sync` can recreate.
-    pub fn teardown(dir: &Path) -> eyre::Result<()> {
+    pub fn teardown(dir: &InstanceDir) -> eyre::Result<()> {
         if !dir.exists() {
             return Ok(());
         }
@@ -357,7 +390,7 @@ impl Instance {
             dir.display()
         );
 
-        // Entries named in `KEPT` go to `kept`, the rest to `removable`
+        // Entries named in `KEPT` go to `kept`, the rest to `removable`.
         let (kept, removable): (Vec<PathBuf>, Vec<PathBuf>) =
             dir.entries()?.into_iter().partition(|path| {
                 path.file_name()
@@ -396,7 +429,7 @@ impl Instance {
     }
 
     /// The directory of each `ModOrganizer.exe` running under Wine.
-    pub fn running_dirs() -> eyre::Result<Vec<PathBuf>> {
+    pub fn running_dirs() -> eyre::Result<Vec<InstanceDir>> {
         let output = Command::new("pgrep")
             .args(["-a", "-f", r"^Z:.*ModOrganizer\.exe"]) // Anchors at `Z:`, where Wine's MO2 command line starts, so shells mentioning the pattern don't match.
             .output()
@@ -409,11 +442,11 @@ impl Instance {
     }
 
     /// The instance directory in a `pgrep -a` line, like `/home/user/my games/sse` in `4242 Z:\home\user\my games\sse\ModOrganizer.exe nxm://...`.
-    fn running_dir(line: &str) -> Option<PathBuf> {
+    fn running_dir(line: &str) -> Option<InstanceDir> {
         let (_, command) = line.split_once(' ')?; // Drops the pid.
         let (dir, _) = command.split_once(r"\ModOrganizer.exe")?;
         let dir: WinePath = dir.parse().ok()?;
-        Some(dir.on_host(|_| None)) // Turns `Z:\home\user\...` into `/home/user/...`.
+        InstanceDir::try_from(dir.on_host(|_| None)).ok() // Turns `Z:\home\user\...` into `/home/user/...`.
     }
 }
 
@@ -427,7 +460,7 @@ mod tests {
 
         assert_eq!(
             Instance::running_dir(line),
-            Some(PathBuf::from("/home/user/my games/skyrim_se"))
+            InstanceDir::try_from(PathBuf::from("/home/user/my games/skyrim_se")).ok()
         );
     }
 
@@ -437,5 +470,11 @@ mod tests {
             assert!(Slug::try_from(slug.to_string()).is_err());
         }
         assert!(Slug::try_from("skyrim_se-2".to_string()).is_ok());
+    }
+
+    #[test]
+    fn an_instance_dir_must_be_absolute() {
+        assert!(InstanceDir::try_from(PathBuf::from("games/mo2/skyrim_se")).is_err());
+        assert!(InstanceDir::try_from(PathBuf::from("/home/user/games/mo2/skyrim_se")).is_ok());
     }
 }

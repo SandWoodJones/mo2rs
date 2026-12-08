@@ -8,8 +8,8 @@ use serde::{Deserialize, Deserializer};
 
 use super::instance::executable::{Executable, ExecutableTitle};
 use super::instance::{
-    Instance, Keyed, Slug, nxm::NxmDomain, plugin::Plugin, prefix::Prefix, release::Release,
-    seeds::Seeds,
+    Instance, InstanceDir, Keyed, Slug, nxm::NxmDomain, plugin::Plugin, prefix::Prefix,
+    release::Release, seeds::Seeds,
 };
 use super::nexus::NexusKey;
 use super::steam::{AppId, Steam};
@@ -22,7 +22,7 @@ enum ConfigError {
     UndefinedExecutable { slug: Slug, title: ExecutableTitle },
     #[error("instances {first} and {second} are both installed in {}", .dir.display())]
     SharedDir {
-        dir: PathBuf,
+        dir: InstanceDir,
         first: Slug,
         second: Slug,
     },
@@ -41,7 +41,7 @@ enum ConfigError {
 struct InstanceFile {
     display_name: String,
     game_name: String,
-    dir: PathBuf,
+    dir: InstanceDir,
     app_id: AppId,
     #[serde(default)]
     tricks: Vec<String>,
@@ -276,7 +276,7 @@ mod tests {
         let skyrim = &config.instances[&"skyrimspecialedition".parse::<Slug>().unwrap()];
         assert_eq!(skyrim.display_name, "Skyrim Special Edition");
         assert_eq!(skyrim.game_name, "Skyrim Special Edition");
-        assert_eq!(skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
+        assert_eq!(*skyrim.dir, Path::new("/home/user/games/mo2/skyrim_se"));
         assert_eq!(skyrim.app_id.0.get(), 489_830);
         assert!(skyrim.downloads(&"nxm://skyrim/mods/1".parse().unwrap()));
         assert_eq!(
@@ -306,7 +306,7 @@ mod tests {
         );
         let placeholders = ExecutablePlaceholders {
             game_dir: PathBuf::from("/game"),
-            instance_dir: PathBuf::from("/instance"),
+            instance_dir: InstanceDir::try_from(PathBuf::from("/instance")).unwrap(),
             game_name: "Skyrim".to_string(),
         };
         let loot = loot.value.entry(&loot.key, &placeholders);

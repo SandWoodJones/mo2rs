@@ -15,7 +15,9 @@ use color_eyre::eyre::{self, Context, OptionExt};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 use config::Config;
-use instance::{Instance, Slug, installed::Installed, nxm::NxmUrl};
+use instance::{
+    Instance, installed::Installed, nxm::NxmUrl, running::RunningModOrganizer, slug::Slug,
+};
 use nexus::{FileId, api::Api, fetch::Fetch, mod_url::ModUrl};
 use notifications::Notifications;
 use steam::wine_path::WinePath;
@@ -81,7 +83,7 @@ impl Cli {
             .skip_while(|arg| arg != "--") // Skips everything before `--`.
             .skip(1); // Skips `--` itself.
 
-        // Takes `--config`from the line, or `None` if the line doesn't parse.
+        // Takes `--config` from the line, or `None` if the line doesn't parse.
         let path = Self::command()
             .ignore_errors(true) // Keeps parsing past the slug being typed, which can be empty or half a slug.
             .try_get_matches_from(line)
@@ -132,7 +134,7 @@ impl Cli {
                     .ok_or_eyre(format!("no instance is called {slug}"))?;
 
                 eyre::ensure!(
-                    !Instance::mod_organizer_running()?,
+                    !RunningModOrganizer::any()?,
                     "Mod Organizer is already running"
                 );
 
@@ -162,7 +164,7 @@ impl Cli {
             }
             Command::Nxm { url } => {
                 // A running MO2 takes the link only if its instance downloads the link's game.
-                if let Some(dir) = Instance::running_dirs()?.first() {
+                if let Some(RunningModOrganizer { dir }) = RunningModOrganizer::all()?.first() {
                     let instance = config
                         .instances
                         .values()

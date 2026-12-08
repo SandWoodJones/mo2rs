@@ -2,7 +2,7 @@ use std::{env, path::Path, process::Command};
 
 use color_eyre::eyre::{self, Context};
 
-use crate::instance::{InstanceDir, nxm::NxmUrl};
+use crate::instance::{dir::InstanceDir, nxm::NxmUrl};
 
 use super::AppId;
 

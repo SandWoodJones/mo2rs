@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::files::PathExt;
 
 use super::executable::{Executable, ExecutableTitle};
-use super::{InstanceDir, Keyed};
+use super::{Keyed, dir::InstanceDir};
 
 /// An instance's executable trees, keyed by title.
 #[derive(Default, PartialEq, Eq, Serialize, Deserialize)]

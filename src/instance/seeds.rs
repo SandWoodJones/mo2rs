@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::{files::PathExt, steam::game::Game};
 
-use super::InstanceDir;
+use super::dir::InstanceDir;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SeedPathError {

@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::files::{FileName, PathExt, links::Links};
 
-use super::InstanceDir;
+use super::dir::InstanceDir;
 
 /// The Mod Organizer build every instance is installed from.
 #[derive(Deserialize)]

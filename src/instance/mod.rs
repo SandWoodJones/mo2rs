@@ -1,3 +1,4 @@
+pub mod dir;
 pub mod executable;
 mod ini;
 pub mod installed;
@@ -6,22 +7,22 @@ pub mod plugin;
 pub mod prefix;
 pub mod release;
 pub mod run_menu;
+pub mod running;
 pub mod seeds;
+pub mod slug;
 mod state;
 pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::{
-    env, iter, os::unix::process::CommandExt, path::PathBuf, process::Command, str::FromStr,
-};
+use std::{env, iter, os::unix::process::CommandExt, process::Command};
 
 use color_eyre::eyre::{self, Context, eyre};
 use ini::ModOrganizerIni;
-use serde::{Deserialize, Serialize};
 
 use crate::files::{PathExt, links::Links};
-use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks, wine_path::WinePath};
+use crate::steam::{AppId, Steam, game::Game, protontricks::Protontricks};
 
+use dir::InstanceDir;
 use executable::{Executable, ExecutablePlaceholders, ExecutableTitle};
 use installed::Installed;
 use nxm::{NxmDomain, NxmUrl};
@@ -38,74 +39,6 @@ use tools::ToolTrees;
 pub struct Keyed<K, V> {
     pub key: K,
     pub value: V,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("slug {0:?} isn't only ASCII letters, digits, `-` and `_`")]
-pub struct SlugError(pub String);
-
-/// The key an instance is defined under in `[instances]` and launched by.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, derive_more::Display)]
-#[serde(try_from = "String")]
-pub struct Slug(String);
-
-impl TryFrom<String> for Slug {
-    type Error = SlugError;
-
-    fn try_from(slug: String) -> Result<Self, Self::Error> {
-        let valid = !slug.is_empty()
-            && slug
-                .chars()
-                .all(|char| char.is_ascii_alphanumeric() || char == '-' || char == '_');
-
-        if valid {
-            Ok(Self(slug))
-        } else {
-            Err(SlugError(slug))
-        }
-    }
-}
-
-// `clap` parses `mo2 launch`'s argument through `FromStr`.
-impl FromStr for Slug {
-    type Err = SlugError;
-
-    fn from_str(slug: &str) -> Result<Self, Self::Err> {
-        Self::try_from(slug.to_owned())
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("instance dir {} isn't absolute", .0.display())]
-pub struct InstanceDirError(pub PathBuf);
-
-/// The absolute directory an instance's Mod Organizer is installed into.
-#[derive(
-    Clone,
-    Debug,
-    PartialOrd,
-    Ord,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    derive_more::Deref,
-    derive_more::AsRef,
-)]
-#[serde(try_from = "PathBuf")]
-#[as_ref(forward)]
-pub struct InstanceDir(PathBuf);
-
-impl TryFrom<PathBuf> for InstanceDir {
-    type Error = InstanceDirError;
-
-    fn try_from(dir: PathBuf) -> Result<Self, Self::Error> {
-        if dir.is_absolute() {
-            Ok(Self(dir))
-        } else {
-            Err(InstanceDirError(dir))
-        }
-    }
 }
 
 /// One Mod Organizer install, set up for one Steam game.
@@ -135,14 +68,6 @@ impl Instance {
         Release::MOD_ORGANIZER_EXE,
         Release::MOD_ORGANIZER_INI,
         Release::NXM_HANDLER_INI,
-    ];
-    /// Entries of `dir` that `teardown` keeps.
-    const KEPT: [&str; 5] = [
-        "mods",
-        "downloads",
-        "overwrite",
-        "profiles",
-        Release::MOD_ORGANIZER_INI,
     ];
 
     /// Starts this instance's Mod Organizer in place of `mo2`.
@@ -375,106 +300,5 @@ impl Instance {
             // `sync` updates the run menu from these after installing.
             executables: prev_executables,
         })
-    }
-
-    /// Deletes everything in the instance at `dir` that `sync` can recreate.
-    pub fn teardown(dir: &InstanceDir) -> eyre::Result<()> {
-        if !dir.exists() {
-            return Ok(());
-        }
-
-        // Only a directory `sync` installed has a stamp, so any other directory is ignored.
-        eyre::ensure!(
-            State::load(dir).is_some(),
-            "{} isn't a Mod Organizer instance",
-            dir.display()
-        );
-
-        // Entries named in `KEPT` go to `kept`, the rest to `removable`.
-        let (kept, removable): (Vec<PathBuf>, Vec<PathBuf>) =
-            dir.entries()?.into_iter().partition(|path| {
-                path.file_name()
-                    .is_some_and(|name| Self::KEPT.iter().any(|kept| name == *kept))
-            });
-        if !removable.is_empty() {
-            eyre::ensure!(
-                !Self::mod_organizer_running()?,
-                "Mod Organizer is running. Close it, then re-run."
-            );
-
-            tracing::info!("removing {} entries", removable.len());
-            for path in &removable {
-                path.remove()?;
-            }
-        }
-
-        if kept.is_empty() {
-            fs_err::remove_dir(dir)?;
-            tracing::info!("removed {}", dir.display());
-        } else {
-            let kept: Vec<String> = kept
-                .iter()
-                .filter_map(|path| path.file_name())
-                .map(|name| name.to_string_lossy().into_owned())
-                .collect();
-            tracing::info!("kept {}", kept.join(", "));
-        }
-
-        Ok(())
-    }
-
-    /// Whether any Mod Organizer is running under Wine.
-    pub fn mod_organizer_running() -> eyre::Result<bool> {
-        Ok(!Self::running_dirs()?.is_empty())
-    }
-
-    /// The directory of each `ModOrganizer.exe` running under Wine.
-    pub fn running_dirs() -> eyre::Result<Vec<InstanceDir>> {
-        let output = Command::new("pgrep")
-            .args(["-a", "-f", r"^Z:.*ModOrganizer\.exe"]) // Anchors at `Z:`, where Wine's MO2 command line starts, so shells mentioning the pattern don't match.
-            .output()
-            .wrap_err("failed to run pgrep")?;
-
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(Self::running_dir)
-            .collect())
-    }
-
-    /// The instance directory in a `pgrep -a` line, like `/home/user/my games/sse` in `4242 Z:\home\user\my games\sse\ModOrganizer.exe nxm://...`.
-    fn running_dir(line: &str) -> Option<InstanceDir> {
-        let (_, command) = line.split_once(' ')?; // Drops the pid.
-        let (dir, _) = command.split_once(r"\ModOrganizer.exe")?;
-        let dir: WinePath = dir.parse().ok()?;
-        InstanceDir::try_from(dir.on_host(|_| None)).ok() // Turns `Z:\home\user\...` into `/home/user/...`.
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_running_mod_organizer_names_its_instance_directory() {
-        let line = r"273906 Z:\home\user\my games\skyrim_se\ModOrganizer.exe nxm://skyrimspecialedition/mods/12604";
-
-        assert_eq!(
-            Instance::running_dir(line),
-            InstanceDir::try_from(PathBuf::from("/home/user/my games/skyrim_se")).ok()
-        );
-    }
-
-    #[test]
-    fn a_slug_must_be_ascii_letters_digits_dashes_and_underscores() {
-        for slug in ["", "skyrim se", "../skyrim"] {
-            assert!(Slug::try_from(slug.to_string()).is_err());
-        }
-        assert!(Slug::try_from("skyrim_se-2".to_string()).is_ok());
-    }
-
-    #[test]
-    fn an_instance_dir_must_be_absolute() {
-        assert!(InstanceDir::try_from(PathBuf::from("games/mo2/skyrim_se")).is_err());
-        assert!(InstanceDir::try_from(PathBuf::from("/home/user/games/mo2/skyrim_se")).is_ok());
     }
 }

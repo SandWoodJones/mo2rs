@@ -8,8 +8,8 @@ use serde::{Deserialize, Deserializer};
 
 use super::instance::executable::{Executable, ExecutableTitle};
 use super::instance::{
-    Instance, InstanceDir, Keyed, Slug, nxm::NxmDomain, plugin::Plugin, prefix::Prefix,
-    release::Release, seeds::Seeds,
+    Instance, Keyed, dir::InstanceDir, nxm::NxmDomain, plugin::Plugin, prefix::Prefix,
+    release::Release, seeds::Seeds, slug::Slug,
 };
 use super::nexus::NexusKey;
 use super::steam::{AppId, Steam};

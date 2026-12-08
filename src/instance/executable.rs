@@ -6,7 +6,7 @@ use serde_inline_default::serde_inline_default;
 
 use crate::{files::PathExt, steam::AppId};
 
-use super::{InstanceDir, ini::IniValue, run_menu::entry::RunMenuEntry};
+use super::{dir::InstanceDir, ini::IniValue, run_menu::entry::RunMenuEntry};
 
 #[derive(Debug, thiserror::Error)]
 #[error("executable title {0:?} isn't a single directory name")]

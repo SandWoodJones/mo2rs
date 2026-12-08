@@ -5,7 +5,7 @@ use color_eyre::eyre::{self, Context, OptionExt};
 use etcetera::BaseStrategy;
 use serde::{Deserialize, Serialize};
 
-use super::{Instance, InstanceDir, Slug};
+use super::{Instance, dir::InstanceDir, slug::Slug};
 
 /// The `installed.toml` record of every instance directory `mo2` has installed.
 #[derive(Default, Serialize, Deserialize)]
@@ -73,7 +73,7 @@ impl Installed {
         let mut failed = Vec::new();
         for dir in stale {
             tracing::info!("tearing down {}", dir.display());
-            match Instance::teardown(&dir) {
+            match dir.teardown() {
                 Ok(()) => {
                     installed.dirs.remove(&dir);
                 }

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::FileName;
 
-use super::{InstanceDir, executable::ExecutableTitle, prefix::FontName, tools::ToolTrees};
+use super::{dir::InstanceDir, executable::ExecutableTitle, prefix::FontName, tools::ToolTrees};
 
 /// The configuration `mo2 sync` installs an instance from.
 #[derive(PartialEq, Eq, Serialize, Deserialize)]

@@ -6,7 +6,7 @@ use std::path::Path;
 use color_eyre::eyre;
 
 use super::ini::{IniSection, IniValue, ModOrganizerIni};
-use super::{Instance, Keyed, executable::ExecutableTitle};
+use super::{Keyed, executable::ExecutableTitle, running::RunningModOrganizer};
 
 use entry::RunMenuEntry;
 
@@ -76,7 +76,7 @@ impl RunMenu {
 
         // MO2 writes its ini back when it closes, which would undo this.
         eyre::ensure!(
-            !Instance::mod_organizer_running()?,
+            !RunningModOrganizer::any()?,
             "Mod Organizer is running. Close it, then re-run."
         );
         ini.set_section(Self::SECTION, merged);

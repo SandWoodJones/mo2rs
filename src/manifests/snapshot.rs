@@ -1,36 +1,24 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use bytesize::ByteSize;
 use color_eyre::eyre::{self, Context};
-use walkdir::WalkDir;
 
 use crate::checksum::{Crc32, Sha256};
 use crate::files::{FileName, InnerPath};
 use crate::instance::dir::InstanceDir;
 
 use super::crc_cache::{CrcCache, FileStamp};
-use super::{ManifestEntry, Manifests, Status, blobs::Blobs};
+use super::{ManifestEntry, Manifests, Status, blobs::Blobs, mods_dir::ModsDir};
 
 /// The `mo2 snapshot` command, recording every file of an instance's mods in manifests.
 pub struct Snapshot;
 
 impl Snapshot {
-    /// The name suffix of a separator, an empty mod MO2 shows as a heading in its mod list.
-    const SEPARATOR: &str = "_separator";
-    /// The settings file MO2 keeps in each mod's root and rewrites itself. Left out of manifests.
-    const META_INI: &str = "meta.ini";
-
     /// Writes a manifest for every mod in `dir`, and copies files no download can restore into the blob store.
     pub fn take(dir: &InstanceDir) -> eyre::Result<()> {
-        let mods_dir = dir.join("mods");
-        eyre::ensure!(
-            mods_dir.is_dir(),
-            "no mods directory at {}",
-            mods_dir.display()
-        );
+        let mods_dir = ModsDir::try_from(dir)?;
+        let mods = mods_dir.mods()?;
 
-        let mods = Self::mods(&mods_dir)?;
         // Stops on an empty mods directory, where `remove_stale` would count every mod as uninstalled and delete all manifests.
         eyre::ensure!(
             !mods.is_empty(),
@@ -86,51 +74,6 @@ impl Snapshot {
         }
 
         Ok(())
-    }
-
-    /// Lists each mod in `mods_dir` with its files. Empty separators are left out.
-    fn mods(mods_dir: &Path) -> eyre::Result<BTreeMap<FileName, Vec<InnerPath>>> {
-        let mut mods = BTreeMap::new();
-        for entry in fs_err::read_dir(mods_dir)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let files = Self::files(&entry.path())?;
-            let name = FileName::from(&entry);
-
-            // Skips an empty separator. Separators holding files get a manifest, with a warning.
-            if name.as_ref().to_string_lossy().ends_with(Self::SEPARATOR) {
-                if files.is_empty() {
-                    continue;
-                }
-                tracing::warn!(
-                    "snapshotting {}, which is a separator holding {} files",
-                    name.as_ref().display(),
-                    files.len()
-                );
-            }
-
-            mods.insert(name, files);
-        }
-
-        Ok(mods)
-    }
-
-    /// Lists the paths of the files inside `mod_dir`, in name order.
-    fn files(mod_dir: &Path) -> eyre::Result<Vec<InnerPath>> {
-        let mut files = Vec::new();
-        for entry in WalkDir::new(mod_dir).sort_by_file_name() {
-            let entry = entry?;
-            let path = entry.relative_path();
-
-            // Keeps only regular files, not directories or symlinks, and leaves out the mod's `meta.ini`.
-            if entry.file_type().is_file() && path != Path::new(Self::META_INI) {
-                files.push(InnerPath::try_from(path.to_path_buf())?);
-            }
-        }
-
-        Ok(files)
     }
 
     /// Builds the manifest entries of `files` in the mod at `mod_dir`. Stores a blob of each file with no source that fits under `Blobs::CEILING`.

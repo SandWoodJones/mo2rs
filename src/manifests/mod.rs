@@ -1,6 +1,7 @@
 pub mod blobs;
 pub mod crc_cache;
 pub mod entry;
+pub mod mods_dir;
 pub mod snapshot;
 
 use std::path::{Path, PathBuf};

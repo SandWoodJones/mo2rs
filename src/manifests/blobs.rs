@@ -26,6 +26,7 @@ impl Blobs {
     /// The largest file `keeps` accepts, 4 MiB.
     pub const CEILING: u64 = 4 << 20;
 
+    /// `true` if a file is copied into the store.
     pub const fn keeps(status: Status, size: u64) -> bool {
         status.lacks_source() && size <= Self::CEILING
     }
@@ -47,16 +48,10 @@ impl Blobs {
 
     /// Re-hashes the `sha256` blob, returning its state.
     pub fn state(&self, sha256: Sha256) -> io::Result<BlobState> {
-        let blob = match fs_err::File::open(self.dir.join(sha256.to_string())) {
-            Ok(blob) => blob,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BlobState::Missing),
-            Err(error) => return Err(error),
-        };
-
-        Ok(if Sha256::of(blob)? == sha256 {
-            BlobState::Intact
-        } else {
-            BlobState::Corrupt
+        Ok(match Sha256::of_file(&self.dir.join(sha256.to_string()))? {
+            None => BlobState::Missing,
+            Some(found) if found == sha256 => BlobState::Intact,
+            Some(_) => BlobState::Corrupt,
         })
     }
 
@@ -76,7 +71,7 @@ impl Blobs {
             .collect())
     }
 
-    /// Deletes every blob not in `kept`, returning how many were deleted.
+    /// Deletes every blob not in `kept`, returning the number of blobs deleted.
     pub fn prune(&self, kept: &BTreeSet<Sha256>) -> eyre::Result<usize> {
         let unreferenced = self.unreferenced(kept)?;
         for blob in &unreferenced {

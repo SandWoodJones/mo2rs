@@ -1,4 +1,4 @@
-use std::{io, str::FromStr};
+use std::{io, path::Path, str::FromStr};
 
 use color_eyre::eyre;
 use crc_fast::{CrcAlgorithm, Digest};
@@ -57,6 +57,15 @@ impl Sha256 {
         let mut digest = sha2::Sha256::new();
         io::copy(&mut reader, &mut digest)?;
         Ok(Self(digest.finalize().into())) // Converts the digest's `GenericArray` into a plain array.
+    }
+
+    /// Computes the SHA-256 of the file at `path`, or `None` if `path` doesn't exist.
+    pub fn of_file(path: &Path) -> io::Result<Option<Self>> {
+        match fs_err::File::open(path) {
+            Ok(file) => Self::of(file).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 }
 

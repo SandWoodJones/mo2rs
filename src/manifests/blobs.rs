@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeSet, ffi::OsStr, io};
 
-use atomic_write_file::AtomicWriteFile;
 use color_eyre::eyre;
 
 use crate::checksum::Sha256;
@@ -31,24 +30,26 @@ impl Blobs {
         status.lacks_source() && size <= Self::CEILING
     }
 
+    /// The path of the `sha256` blob.
+    pub fn path(&self, sha256: Sha256) -> PathBuf {
+        self.dir.join(sha256.to_string())
+    }
+
     /// Keeps a copy of `file` unless one is already stored, returning its SHA-256.
     pub fn store(&self, file: &Path) -> eyre::Result<Sha256> {
         let sha256 = Sha256::of(fs_err::File::open(file)?)?;
-        let blob = self.dir.join(sha256.to_string());
 
         // Copies the file unless the `sha256` blob is already intact. A missing or corrupted blob is rewritten.
         if !matches!(self.state(sha256)?, BlobState::Intact) {
             fs_err::create_dir_all(&self.dir)?; // Creates the store on first use.
-            let mut copy = AtomicWriteFile::open(&blob)?;
-            io::copy(&mut fs_err::File::open(file)?, &mut copy)?;
-            copy.commit()?; // Only moves the copy when it is finished. An interrupted copy never lands.
+            file.copy_atomic(&self.path(sha256))?;
         }
         Ok(sha256)
     }
 
     /// Re-hashes the `sha256` blob, returning its state.
     pub fn state(&self, sha256: Sha256) -> io::Result<BlobState> {
-        Ok(match Sha256::of_file(&self.dir.join(sha256.to_string()))? {
+        Ok(match Sha256::of_file(&self.path(sha256))? {
             None => BlobState::Missing,
             Some(found) if found == sha256 => BlobState::Intact,
             Some(_) => BlobState::Corrupt,

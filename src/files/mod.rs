@@ -4,6 +4,7 @@ pub mod tsv;
 use std::path::{self, Path, PathBuf};
 use std::{borrow::Borrow, io, os::unix::fs::PermissionsExt};
 
+use atomic_write_file::AtomicWriteFile;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -83,7 +84,9 @@ pub trait PathExt {
     fn copy_writable(&self, destination: &Path) -> io::Result<()>;
     /// Creates the path with `create` unless something is already there.
     fn seed_with(&self, create: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()>;
-    /// Whether the path is a single file name.
+    /// Copies the file to `destination`, replacing `destination` only once the copy is finished.
+    fn copy_atomic(&self, destination: &Path) -> io::Result<()>;
+    /// `true` if the path is a single file name.
     fn is_file_name(&self) -> bool;
 }
 
@@ -144,6 +147,12 @@ impl PathExt for Path {
         self.parent()
             .map_or(Ok(()), fs_err::create_dir_all) // Creates the parent directories, or is `Ok` if `self` has no parent.
             .and_then(|()| create(self)) // Calls `create` only if the directories were created.
+    }
+
+    fn copy_atomic(&self, destination: &Path) -> io::Result<()> {
+        let mut copy = AtomicWriteFile::open(destination)?;
+        io::copy(&mut fs_err::File::open(self)?, &mut copy)?;
+        copy.commit() // Moves the finished copy over `destination`. An interrupted copy never lands.
     }
 
     fn is_file_name(&self) -> bool {

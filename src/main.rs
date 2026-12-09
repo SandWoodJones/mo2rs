@@ -17,10 +17,11 @@ use color_eyre::eyre::{self, Context, OptionExt};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 use config::Config;
+use files::{FileName, InnerPath};
 use instance::{
     Instance, installed::Installed, nxm::NxmUrl, running::RunningModOrganizer, slug::Slug,
 };
-use manifests::{snapshot::Snapshot, verify::Verify};
+use manifests::{Manifests, restore::Restore, snapshot::Snapshot, verify::Verify};
 use nexus::{FileId, api::Api, fetch::Fetch, mod_url::ModUrl};
 use notifications::Notifications;
 use steam::wine_path::WinePath;
@@ -50,6 +51,21 @@ enum Command {
         /// The instance to verify, by its key in the config.
         #[arg(add = ArgValueCandidates::new(Cli::slugs))]
         slug: Slug,
+    },
+    /// Restores changed or missing mod files from their backups in the blob store. Only lists the files unless `--apply` is given.
+    Restore {
+        /// The instance holding the mod, by its key in the config.
+        #[arg(add = ArgValueCandidates::new(Cli::slugs))]
+        slug: Slug,
+        /// The mod, by its directory name, or every mod if no mod is given.
+        #[arg(add = ArgValueCandidates::new(Cli::mods), value_parser = |name: &str| FileName::try_from(PathBuf::from(name)))]
+        mod_name: Option<FileName>,
+        /// One file to restore, by its path inside the mod, or every file if no path is given.
+        #[arg(add = ArgValueCandidates::new(Cli::paths), requires = "mod_name", value_parser = |path: &str| InnerPath::try_from(PathBuf::from(path)))]
+        path: Option<InnerPath>,
+        /// Copies the backups over the files, instead of only listing the files.
+        #[arg(short, long)]
+        apply: bool,
     },
     /// Hands an `nxm://` link to the instance whose `nxm_domains` list the link's game, starting that instance's MO2 if no MO2 is running.
     #[command(hide = true)]
@@ -105,6 +121,54 @@ impl Cli {
     /// Loads the config file given with `--config` on the typed command line, or the default config if no file is given.
     fn line_config(line: &ArgMatches) -> Option<Config> {
         Config::load(line.get_one::<PathBuf>("config").map(PathBuf::as_path)).ok()
+    }
+
+    /// Finds the manifests of the instance typed in `line`.
+    fn line_manifests(line: &ArgMatches) -> Option<Manifests> {
+        let config = Self::line_config(line)?;
+        let slug = line
+            .subcommand_matches("restore")?
+            .get_one::<Slug>("slug")?;
+        Some(Manifests::from(&config.instances.get(slug)?.dir))
+    }
+
+    /// Lists each mod with a manifest in the typed instance, or none if the manifests can't be read.
+    fn mods() -> Vec<CompletionCandidate> {
+        let Some(manifests) = Self::parse_line().and_then(|line| Self::line_manifests(&line))
+        else {
+            return Vec::new();
+        };
+
+        manifests
+            .mods()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| CompletionCandidate::new(name.as_ref().as_os_str()))
+            .collect()
+    }
+
+    /// Lists each backed-up file of the typed mod, or none if the manifests can't be read.
+    fn paths() -> Vec<CompletionCandidate> {
+        Self::line_paths().unwrap_or_default()
+    }
+
+    /// Reads the backed-up files listed in the typed mod's manifest.
+    fn line_paths() -> Option<Vec<CompletionCandidate>> {
+        let line = Self::parse_line()?;
+        let manifests = Self::line_manifests(&line)?;
+        let name = line
+            .subcommand_matches("restore")?
+            .get_one::<FileName>("mod_name")?;
+
+        Some(
+            manifests
+                .read(name)
+                .ok()?
+                .into_iter()
+                .filter(|entry| entry.sha256.is_some())
+                .map(|entry| CompletionCandidate::new(entry.path.as_ref().as_os_str()))
+                .collect(),
+        )
     }
 
     /// Lists each instance's slug, described by its display name, or none if the config can't be read.
@@ -188,6 +252,16 @@ impl Cli {
                 let instance = config.instance(&slug)?;
 
                 Verify::run(&instance.dir)
+            }
+            Command::Restore {
+                slug,
+                mod_name,
+                path,
+                apply,
+            } => {
+                let instance = config.instance(&slug)?;
+
+                Restore::run(&instance.dir, mod_name.as_ref(), path.as_ref(), apply)
             }
             Command::Nxm { url } => {
                 // A running MO2 takes the link only if its instance downloads the link's game.

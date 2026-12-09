@@ -12,10 +12,17 @@ use serde::{Deserialize, Serialize};
 pub struct FileNameError(pub PathBuf);
 
 /// The name of one entry in a directory, which can't lead out of it.
-#[derive(PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, derive_more::AsRef)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, derive_more::AsRef)]
 #[serde(try_from = "PathBuf")]
 #[as_ref(Path)]
 pub struct FileName(PathBuf);
+
+impl FileName {
+    /// Prefixes `path` with `self`.
+    pub fn join(&self, path: &InnerPath) -> InnerPath {
+        InnerPath(self.0.join(&path.0)) // Skips `InnerPath`'s check as a file name followed by an inner path can't lead out of a directory.
+    }
+}
 
 impl TryFrom<PathBuf> for FileName {
     type Error = FileNameError;

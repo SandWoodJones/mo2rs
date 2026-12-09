@@ -20,7 +20,7 @@ use config::Config;
 use instance::{
     Instance, installed::Installed, nxm::NxmUrl, running::RunningModOrganizer, slug::Slug,
 };
-use manifests::snapshot::Snapshot;
+use manifests::{snapshot::Snapshot, verify::Verify};
 use nexus::{FileId, api::Api, fetch::Fetch, mod_url::ModUrl};
 use notifications::Notifications;
 use steam::wine_path::WinePath;
@@ -42,6 +42,12 @@ enum Command {
     /// Records every file of an instance's mods in manifests, and copies files no download can restore into the blob store.
     Snapshot {
         /// The instance to snapshot, by its key in the config.
+        #[arg(add = ArgValueCandidates::new(Cli::slugs))]
+        slug: Slug,
+    },
+    /// Checks every file of an instance's mods against its manifests, and every backup in the blob store against its SHA-256.
+    Verify {
+        /// The instance to verify, by its key in the config.
         #[arg(add = ArgValueCandidates::new(Cli::slugs))]
         slug: Slug,
     },
@@ -172,6 +178,11 @@ impl Cli {
                 let instance = config.instance(&slug)?;
 
                 Snapshot::take(&instance.dir)
+            }
+            Command::Verify { slug } => {
+                let instance = config.instance(&slug)?;
+
+                Verify::run(&instance.dir)
             }
             Command::Nxm { url } => {
                 // A running MO2 takes the link only if its instance downloads the link's game.

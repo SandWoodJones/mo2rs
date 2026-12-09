@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::checksum::{Crc32, Sha256};
 use crate::files::InnerPath;
@@ -6,7 +6,7 @@ use crate::files::InnerPath;
 use super::Status;
 
 /// A mod file's row in its mod's manifest, as `mo2 snapshot` records it.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct ManifestEntry {
     /// The path inside the mod's directory.
     pub path: InnerPath,

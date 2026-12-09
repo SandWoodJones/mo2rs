@@ -37,7 +37,17 @@ impl FromStr for Crc32 {
 }
 
 /// A file's SHA-256, used as the file name of its kept copy in the blob store.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, SerializeDisplay, derive_more::Display)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    SerializeDisplay,
+    DeserializeFromStr,
+    derive_more::Display,
+)]
 #[display("{}", hex::encode(_0))] // Writes 64 lowercase hex digits.
 pub struct Sha256([u8; 32]);
 

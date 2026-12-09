@@ -1,7 +1,8 @@
 pub mod links;
+pub mod tsv;
 
-use std::path::{Path, PathBuf};
-use std::{io, os::unix::fs::PermissionsExt};
+use std::path::{self, Path, PathBuf};
+use std::{borrow::Borrow, io, os::unix::fs::PermissionsExt};
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,44 @@ impl TryFrom<PathBuf> for FileName {
 impl From<&fs_err::DirEntry> for FileName {
     fn from(entry: &fs_err::DirEntry) -> Self {
         Self(PathBuf::from(entry.file_name()))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum InnerPathError {
+    #[error("path {} is absolute", .0.display())]
+    Absolute(PathBuf),
+    #[error("path {} leads out of its directory", .0.display())]
+    LeavesDir(PathBuf),
+}
+
+/// A path inside a directory, which can't lead out of it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, derive_more::AsRef)]
+#[serde(try_from = "PathBuf")]
+#[as_ref(Path)]
+pub struct InnerPath(PathBuf);
+
+impl TryFrom<PathBuf> for InnerPath {
+    type Error = InnerPathError;
+
+    fn try_from(path: PathBuf) -> Result<Self, InnerPathError> {
+        if path.is_absolute() {
+            Err(InnerPathError::Absolute(path))
+        } else if path
+            .components()
+            .any(|component| component == path::Component::ParentDir)
+        {
+            Err(InnerPathError::LeavesDir(path))
+        } else {
+            Ok(Self(path))
+        }
+    }
+}
+
+// Makes a map keyed by `InnerPath` searchable with a `&Path`.
+impl Borrow<Path> for InnerPath {
+    fn borrow(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -115,6 +154,18 @@ impl PathExt for Path {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inner_path_leading_out_of_its_directory_is_rejected() {
+        assert!(matches!(
+            InnerPath::try_from(PathBuf::from("/etc/passwd")),
+            Err(InnerPathError::Absolute(_))
+        ));
+        assert!(matches!(
+            InnerPath::try_from(PathBuf::from("users/../../windows/win.ini")),
+            Err(InnerPathError::LeavesDir(_))
+        ));
+    }
 
     #[test]
     fn a_file_name_must_be_one_entry() {

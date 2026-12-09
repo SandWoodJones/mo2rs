@@ -1,6 +1,8 @@
+mod checksum;
 mod config;
 mod files;
 mod instance;
+mod manifests;
 mod nexus;
 mod notifications;
 mod steam;
@@ -18,6 +20,7 @@ use config::Config;
 use instance::{
     Instance, installed::Installed, nxm::NxmUrl, running::RunningModOrganizer, slug::Slug,
 };
+use manifests::snapshot::Snapshot;
 use nexus::{FileId, api::Api, fetch::Fetch, mod_url::ModUrl};
 use notifications::Notifications;
 use steam::wine_path::WinePath;
@@ -35,6 +38,12 @@ enum Command {
         /// Reinstall instances that are already in sync.
         #[arg(long)]
         force: bool,
+    },
+    /// Records every file of an instance's mods in manifests, and copies files no download can restore into the blob store.
+    Snapshot {
+        /// The instance to snapshot, by its key in the config.
+        #[arg(add = ArgValueCandidates::new(Cli::slugs))]
+        slug: Slug,
     },
     /// Hands an `nxm://` link to the instance whose `nxm_domains` list the link's game, starting that instance's MO2 if no MO2 is running.
     #[command(hide = true)]
@@ -161,6 +170,14 @@ impl Cli {
                     stale.len()
                 );
                 Ok(())
+            }
+            Command::Snapshot { slug } => {
+                let instance = config
+                    .instances
+                    .get(&slug)
+                    .ok_or_eyre(format!("no instance is called {slug}"))?;
+
+                Snapshot::take(&instance.dir)
             }
             Command::Nxm { url } => {
                 // A running MO2 takes the link only if its instance downloads the link's game.

@@ -1,49 +1,12 @@
-use std::path::{self, Path, PathBuf};
-use std::{borrow::Borrow, collections::BTreeMap, io};
+use std::path::{Path, PathBuf};
+use std::{collections::BTreeMap, io};
 
 use serde::Deserialize;
 
-use crate::{files::PathExt, steam::game::Game};
+use crate::files::{InnerPath, PathExt};
+use crate::steam::game::Game;
 
 use super::dir::InstanceDir;
-
-#[derive(Debug, thiserror::Error)]
-pub enum SeedPathError {
-    #[error("seed path {} is absolute", .0.display())]
-    Absolute(PathBuf),
-    #[error("seed path {} leads out of its directory", .0.display())]
-    LeavesDir(PathBuf),
-}
-
-/// A seed's path inside the directory it's copied into, which can't lead out of it.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, derive_more::AsRef)]
-#[serde(try_from = "PathBuf")]
-#[as_ref(Path)]
-pub struct SeedPath(PathBuf);
-
-impl TryFrom<PathBuf> for SeedPath {
-    type Error = SeedPathError;
-
-    fn try_from(path: PathBuf) -> Result<Self, SeedPathError> {
-        if path.is_absolute() {
-            Err(SeedPathError::Absolute(path))
-        } else if path
-            .components()
-            .any(|component| component == path::Component::ParentDir)
-        {
-            Err(SeedPathError::LeavesDir(path))
-        } else {
-            Ok(Self(path))
-        }
-    }
-}
-
-// Makes a map keyed by `SeedPath` searchable with a `&Path`.
-impl Borrow<Path> for SeedPath {
-    fn borrow(&self) -> &Path {
-        &self.0
-    }
-}
 
 /// The files `mo2 sync` copies into an instance's prefix and profiles when nothing is at their path yet.
 #[derive(Clone, Default, Deserialize)]
@@ -51,10 +14,10 @@ impl Borrow<Path> for SeedPath {
 pub struct Seeds {
     /// Keyed by the path under the prefix's `drive_c`.
     #[serde(default)]
-    pub prefix: BTreeMap<SeedPath, PathBuf>,
+    pub prefix: BTreeMap<InnerPath, PathBuf>,
     /// Keyed by the path inside each profile.
     #[serde(default)]
-    pub profile: BTreeMap<SeedPath, PathBuf>,
+    pub profile: BTreeMap<InnerPath, PathBuf>,
 }
 
 impl Seeds {
@@ -62,7 +25,7 @@ impl Seeds {
     pub fn prefix_files(&self) -> BTreeMap<PathBuf, PathBuf> {
         self.prefix
             .iter()
-            .map(|(path, file)| (path.as_ref().to_path_buf(), file.clone())) // Turns each `SeedPath` key into a plain `PathBuf` for the stamp.
+            .map(|(path, file)| (path.as_ref().to_path_buf(), file.clone())) // Turns each `InnerPath` key into a plain `PathBuf` for the stamp.
             .collect()
     }
 
@@ -82,27 +45,10 @@ impl Seeds {
     }
 
     /// Copies each of `seeds` to its path under `dir`, unless the path is occupied by something else.
-    fn copy_into(seeds: &BTreeMap<SeedPath, PathBuf>, dir: &Path) -> io::Result<()> {
+    fn copy_into(seeds: &BTreeMap<InnerPath, PathBuf>, dir: &Path) -> io::Result<()> {
         for (path, file) in seeds {
             dir.join(path).seed_with(|path| file.copy_writable(path))?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seed_paths_leading_out_of_their_directory_are_rejected() {
-        assert!(matches!(
-            SeedPath::try_from(PathBuf::from("/etc/passwd")),
-            Err(SeedPathError::Absolute(_))
-        ));
-        assert!(matches!(
-            SeedPath::try_from(PathBuf::from("users/../../windows/win.ini")),
-            Err(SeedPathError::LeavesDir(_))
-        ));
     }
 }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use color_eyre::eyre;
 use serde::{Deserialize, Serialize};
 
-use crate::files::PathExt;
+use crate::{files::PathExt, manifests::Manifests};
 
 use super::{release::Release, running::RunningModOrganizer, state::State};
 
@@ -30,12 +30,13 @@ pub struct InstanceDir(PathBuf);
 
 impl InstanceDir {
     /// Entries of an instance dir that `teardown` keeps.
-    const KEPT: [&str; 5] = [
+    const KEPT: [&str; 6] = [
         "mods",
         "downloads",
         "overwrite",
         "profiles",
         Release::MOD_ORGANIZER_INI,
+        Manifests::DIR,
     ];
 
     /// Deletes everything in this instance dir that `sync` can recreate.

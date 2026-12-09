@@ -11,7 +11,7 @@ use std::io::{self, IsTerminal};
 use std::{env, path::PathBuf};
 
 use clap::builder::{Styles, styling::AnsiColor};
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{ArgMatches, CommandFactory, Parser, Subcommand};
 use clap_complete::{ArgValueCandidates, CompleteEnv, CompletionCandidate};
 use color_eyre::eyre::{self, Context, OptionExt};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
@@ -91,20 +91,25 @@ impl Cli {
         .valid(AnsiColor::Cyan.on_default().bold())
         .invalid(AnsiColor::Yellow.on_default().bold());
 
-    /// Each instance's slug, described by its display name, or none if the config can't be read.
-    fn slugs() -> Vec<CompletionCandidate> {
-        // The words of the line being completed, like `mo2 --config foo.toml launch sk`.
-        let line = env::args_os()
+    /// Parses the command line typed so far, before Tab was pressed, like `mo2 --config foo.toml restore sk`.
+    fn parse_line() -> Option<ArgMatches> {
+        let args = env::args_os()
             .skip_while(|arg| arg != "--") // Skips everything before `--`.
             .skip(1); // Skips `--` itself.
-
-        // Takes `--config` from the line, or `None` if the line doesn't parse.
-        let path = Self::command()
-            .ignore_errors(true) // Keeps parsing past the slug being typed, which can be empty or half a slug.
-            .try_get_matches_from(line)
+        Self::command()
+            .ignore_errors(true) // Keeps parsing past the word being typed, which can be empty or half a word.
+            .try_get_matches_from(args)
             .ok()
-            .and_then(|matches| matches.get_one::<PathBuf>("config").cloned());
-        let Ok(config) = Config::load(path.as_deref()) else {
+    }
+
+    /// Loads the config file given with `--config` on the typed command line, or the default config if no file is given.
+    fn line_config(line: &ArgMatches) -> Option<Config> {
+        Config::load(line.get_one::<PathBuf>("config").map(PathBuf::as_path)).ok()
+    }
+
+    /// Lists each instance's slug, described by its display name, or none if the config can't be read.
+    fn slugs() -> Vec<CompletionCandidate> {
+        let Some(config) = Self::parse_line().and_then(|line| Self::line_config(&line)) else {
             return Vec::new();
         };
 

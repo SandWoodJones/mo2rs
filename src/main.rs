@@ -137,10 +137,7 @@ impl Cli {
         let config = Config::load(self.config.as_deref())?;
         match self.command {
             Command::Launch { slug } => {
-                let instance = config
-                    .instances
-                    .get(&slug)
-                    .ok_or_eyre(format!("no instance is called {slug}"))?;
+                let instance = config.instance(&slug)?;
 
                 eyre::ensure!(
                     !RunningModOrganizer::any()?,
@@ -172,10 +169,7 @@ impl Cli {
                 Ok(())
             }
             Command::Snapshot { slug } => {
-                let instance = config
-                    .instances
-                    .get(&slug)
-                    .ok_or_eyre(format!("no instance is called {slug}"))?;
+                let instance = config.instance(&slug)?;
 
                 Snapshot::take(&instance.dir)
             }

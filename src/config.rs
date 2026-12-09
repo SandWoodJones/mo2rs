@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, iter};
 
-use color_eyre::eyre::{self, Context};
+use color_eyre::eyre::{self, Context, OptionExt};
 use etcetera::BaseStrategy;
 use serde::de::{self, DeserializeSeed};
 use serde::{Deserialize, Deserializer};
@@ -196,6 +196,13 @@ pub struct Config {
 }
 
 impl Config {
+    /// Returns the instance called `slug`.
+    pub fn instance(&self, slug: &Slug) -> eyre::Result<&Instance> {
+        self.instances
+            .get(slug)
+            .ok_or_eyre(format!("no instance is called {slug}"))
+    }
+
     /// Reads `path`, or `$XDG_CONFIG_HOME/mo2rs/config.toml` by default.
     pub fn load(path: Option<&Path>) -> eyre::Result<Self> {
         let base =

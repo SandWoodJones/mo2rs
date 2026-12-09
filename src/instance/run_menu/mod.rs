@@ -75,10 +75,7 @@ impl RunMenu {
         }
 
         // MO2 writes its ini back when it closes, which would undo this.
-        eyre::ensure!(
-            !RunningModOrganizer::any()?,
-            "Mod Organizer is running. Close it, then re-run."
-        );
+        RunningModOrganizer::ensure_none()?;
         ini.set_section(Self::SECTION, merged);
 
         tracing::info!("writing the run menu into {}", path.display());

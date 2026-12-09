@@ -59,10 +59,7 @@ impl InstanceDir {
                     .is_some_and(|name| Self::KEPT.iter().any(|kept| name == *kept))
             });
         if !removable.is_empty() {
-            eyre::ensure!(
-                !RunningModOrganizer::any()?,
-                "Mod Organizer is running. Close it, then re-run."
-            );
+            RunningModOrganizer::ensure_none()?;
 
             tracing::info!("removing {} entries", removable.len());
             for path in &removable {

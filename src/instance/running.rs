@@ -23,7 +23,7 @@ impl FromStr for RunningModOrganizer {
         let error = || RunningModOrganizerError(line.to_owned());
 
         let (_, command) = line.split_once(' ').ok_or_else(error)?; // Drops the pid.
-        let (dir, _) = command.split_once(r"\ModOrganizer.exe").ok_or_else(error)?;
+        let (dir, _) = command.split_once(r"\ModOrganizer.exe").ok_or_else(error)?; // Keeps the instance directory's Windows path.
         let dir: WinePath = dir.parse().map_err(|_| error())?;
         let dir = InstanceDir::try_from(dir.on_host(|_| None)).map_err(|_| error())?; // Turns `Z:\home\user\...` into `/home/user/...`.
 
@@ -45,9 +45,18 @@ impl RunningModOrganizer {
             .collect())
     }
 
-    /// Whether any Mod Organizer is currently running under Wine.
+    /// `true` if any Mod Organizer instance is currently running under Wine.
     pub fn any() -> eyre::Result<bool> {
         Ok(!Self::all()?.is_empty())
+    }
+
+    /// Fails if any Mod Organizer is running under Wine.
+    pub fn ensure_none() -> eyre::Result<()> {
+        eyre::ensure!(
+            !Self::any()?,
+            "Mod Organizer is running. Close it, then re-run."
+        );
+        Ok(())
     }
 }
 

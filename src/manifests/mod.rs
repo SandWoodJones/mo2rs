@@ -1,6 +1,9 @@
 pub mod blobs;
 pub mod crc_cache;
 pub mod entry;
+pub mod installation_archive;
+pub mod listing;
+pub mod meta_ini;
 pub mod mods_dir;
 pub mod restore;
 pub mod snapshot;
@@ -19,42 +22,38 @@ use crate::instance::dir::InstanceDir;
 
 use blobs::Blobs;
 use entry::ManifestEntry;
+use installation_archive::ArchiveEntry;
 
 /// Every manifest of an instance, keyed by mod name.
 pub type ModManifests = BTreeMap<FileName, Vec<ManifestEntry>>;
 
 /// How a mod file compares to the archive the mod was installed from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, derive_more::Display,
+)]
 #[serde(rename_all = "lowercase")]
-pub enum Status {
+#[display(rename_all = "lowercase")]
+pub enum FileStatus {
+    /// Identical to a file in the installation archive.
+    Vanilla,
+    /// Changed from the installation archive's file at the same path.
+    Modified,
+    /// Absent from the installation archive.
+    Added,
     /// No source to compare against.
     Unknown,
     /// Hidden by MO2, which renames the file with a `.mohidden` suffix.
     Hidden,
 }
 
-impl Status {
-    /// `true` if no download can restore a file with this status.
+impl FileStatus {
+    /// `true` if the installation archive can't restore a file with this status.
     pub const fn lacks_source(self) -> bool {
-        matches!(self, Self::Unknown)
+        matches!(self, Self::Modified | Self::Added | Self::Unknown)
     }
 }
 
-// Marks a file as `Hidden` by its `.mohidden` suffix, and any other file as `Unknown`.
-impl From<&Path> for Status {
-    fn from(path: &Path) -> Self {
-        if path
-            .extension()
-            .is_some_and(|extension| extension == "mohidden")
-        {
-            Self::Hidden
-        } else {
-            Self::Unknown
-        }
-    }
-}
-
-/// The `manifests` directory of an instance, holding one manifest per mod and the blob store.
+/// The `manifests` directory of an instance, holding one manifest and one archive listing per mod, and the blob store.
 pub struct Manifests {
     dir: PathBuf,
 }
@@ -62,19 +61,31 @@ pub struct Manifests {
 impl Manifests {
     pub const DIR: &str = "manifests";
     const EXTENSION: &str = "tsv";
+    /// The subdirectory holding each mod's archive listing.
+    const SOURCES: &str = "sources";
+
+    /// The file name of `mod_name`'s manifest and archive listing.
+    fn file_name(mod_name: &Path) -> OsString {
+        // Appends the extension to the whole name, since `with_extension` would turn `SkyUI 5.2` into `SkyUI 5.tsv`.
+        let mut file = OsString::from(mod_name);
+        file.push(".");
+        file.push(Self::EXTENSION);
+        file
+    }
 
     /// The manifest file path for `name`.
     fn path(&self, name: &Path) -> PathBuf {
-        // Appends the extension to the whole name, since `with_extension` would turn `SkyUI 5.2` into `SkyUI 5.tsv`.
-        let mut file = OsString::from(name);
-        file.push(".");
-        file.push(Self::EXTENSION);
-        self.dir.join(file)
+        self.dir.join(Self::file_name(name))
     }
 
-    /// Lists the `.tsv` files in the manifests directory.
-    fn files(&self) -> io::Result<Vec<PathBuf>> {
-        let mut files = self.dir.entries()?;
+    /// The archive listing path for `name`.
+    fn source_path(&self, name: &Path) -> PathBuf {
+        self.dir.join(Self::SOURCES).join(Self::file_name(name))
+    }
+
+    /// Lists the `.tsv` files in `dir`.
+    fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut files = dir.entries()?;
         files.retain(|path| {
             path.extension()
                 .is_some_and(|extension| extension == Self::EXTENSION)
@@ -85,7 +96,7 @@ impl Manifests {
     /// Lists the mods that have a manifest, by name.
     pub fn mods(&self) -> eyre::Result<BTreeSet<FileName>> {
         let mut mods = BTreeSet::new();
-        for file in self.files()? {
+        for file in Self::files(&self.dir)? {
             if let Some(name) = file.file_stem() {
                 mods.insert(FileName::try_from(PathBuf::from(name))?);
             }
@@ -115,20 +126,35 @@ impl Manifests {
         Tsv::write(&self.path(name.as_ref()), entries)
     }
 
-    /// Deletes the manifests of uninstalled mods, returning how many were deleted.
+    /// Reads the entries in `mod_name`'s archive listing, or no entries if the listing file is missing.
+    pub fn read_source(&self, mod_name: &FileName) -> eyre::Result<Vec<ArchiveEntry>> {
+        let path = self.source_path(mod_name.as_ref());
+        if !path.is_file() {
+            return Ok(Vec::new());
+        }
+        Tsv::read(&path).wrap_err_with(|| format!("failed to read {}", path.display()))
+    }
+
+    /// Writes `mod_name`'s archive listing.
+    pub fn write_source(&self, mod_name: &FileName, entries: &[ArchiveEntry]) -> eyre::Result<()> {
+        fs_err::create_dir_all(self.dir.join(Self::SOURCES))?;
+        Tsv::write(&self.source_path(mod_name.as_ref()), entries)
+    }
+
+    /// Deletes the manifests and archive listings of uninstalled mods, returning how many were deleted.
     pub fn remove_stale(
         &self,
         mods: impl IntoIterator<Item = impl AsRef<Path>>,
     ) -> eyre::Result<usize> {
-        // Lists the manifest file for each mod.
+        // Lists each mod's manifest and archive listing.
         let installed: BTreeSet<PathBuf> = mods
             .into_iter()
-            .map(|name| self.path(name.as_ref()))
+            .flat_map(|name| [self.path(name.as_ref()), self.source_path(name.as_ref())])
             .collect();
-        // Lists every manifest file except those in `installed`.
-        let stale: Vec<PathBuf> = self
-            .files()?
+        // Lists every manifest and archive listing except for those in `installed`.
+        let stale: Vec<PathBuf> = Self::files(&self.dir)?
             .into_iter()
+            .chain(Self::files(&self.dir.join(Self::SOURCES))?)
             .filter(|path| !installed.contains(path))
             .collect();
 
@@ -151,21 +177,5 @@ impl From<&InstanceDir> for Manifests {
         Self {
             dir: instance.join(Self::DIR),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::*;
-
-    #[test]
-    fn a_file_mo2_hid_is_hidden() {
-        assert_eq!(
-            Status::from(Path::new("textures/sky.dds.mohidden")),
-            Status::Hidden
-        );
-        assert_eq!(Status::from(Path::new("textures/sky.dds")), Status::Unknown);
     }
 }

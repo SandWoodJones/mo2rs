@@ -17,7 +17,7 @@ clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 color-eyre = "0.6.5"
 crc-fast = "1.10.0"
 csv = "1.4.0"
-derive_more = { version = "2.1.1", features = ["as_ref", "deref", "display", "from_str"] }
+derive_more = { version = "2.1.1", features = ["as_ref", "deref", "display", "from", "from_str"] }
 etcetera = "0.11.0"
 fs-err = "3.3.2"
 hex = "0.4.3"
@@ -27,6 +27,7 @@ rust-ini = "0.21.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde-inline-default = "1.0.3"
 serde_with = { version = "3.25.0", features = ["macros"] }
+sevenz-rust2 = { version = "0.27.0", default-features = false }
 sha2 = "0.10.9"
 steamlocate = "2.1.1"
 strum = { version = "0.28.0", features = ["derive"] }
@@ -36,6 +37,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ureq = { version = "3.6.0", default-features = false, features = ["json", "rustls"] }
 walkdir = "3.0.0"
+zip = { version = "9.9.0", default-features = false }
 
 [dev-dependencies]
 serde_json = "1.0.157"

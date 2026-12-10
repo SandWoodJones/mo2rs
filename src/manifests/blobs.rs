@@ -6,7 +6,7 @@ use color_eyre::eyre;
 use crate::checksum::Sha256;
 use crate::files::PathExt;
 
-use super::Status;
+use super::FileStatus;
 
 /// The result of checking a blob against its SHA-256.
 pub enum BlobState {
@@ -26,7 +26,7 @@ impl Blobs {
     pub const CEILING: u64 = 4 << 20;
 
     /// `true` if a file is copied into the store.
-    pub const fn keeps(status: Status, size: u64) -> bool {
+    pub const fn keeps(status: FileStatus, size: u64) -> bool {
         status.lacks_source() && size <= Self::CEILING
     }
 

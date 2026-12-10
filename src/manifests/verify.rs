@@ -226,7 +226,7 @@ impl Verify {
 
 #[cfg(test)]
 mod tests {
-    use crate::manifests::Status;
+    use crate::manifests::FileStatus;
 
     use super::*;
 
@@ -243,7 +243,7 @@ mod tests {
             path: self::path(path),
             size,
             crc32: crc32.parse().unwrap(),
-            status: Status::Unknown,
+            status: FileStatus::Unknown,
             sha256: None,
         }
     }

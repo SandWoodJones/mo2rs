@@ -7,6 +7,8 @@ use walkdir::WalkDir;
 use crate::files::{FileName, InnerPath};
 use crate::instance::dir::InstanceDir;
 
+use super::meta_ini::MetaIni;
+
 /// The `mods` directory of an instance, holding one directory per mod.
 #[derive(derive_more::Deref)]
 pub struct ModsDir(PathBuf);
@@ -14,8 +16,6 @@ pub struct ModsDir(PathBuf);
 impl ModsDir {
     /// The name suffix of a separator, an empty mod MO2 shows as a heading in its mod list.
     const SEPARATOR: &str = "_separator";
-    /// The settings file MO2 keeps in each mod's root and rewrites itself. Left out of manifests.
-    const META_INI: &str = "meta.ini";
 
     /// Lists each mod with its files. Empty separators are left out.
     pub fn mods(&self) -> eyre::Result<BTreeMap<FileName, Vec<InnerPath>>> {
@@ -54,7 +54,7 @@ impl ModsDir {
             let path = entry.relative_path();
 
             // Keeps only regular files, not directories or symlinks, and leaves out the mod's `meta.ini`.
-            if entry.file_type().is_file() && path != Path::new(Self::META_INI) {
+            if entry.file_type().is_file() && path != Path::new(MetaIni::FILE) {
                 files.push(InnerPath::try_from(path.to_path_buf())?);
             }
         }

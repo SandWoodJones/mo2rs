@@ -12,7 +12,17 @@ pub struct ChecksumError(pub String);
 
 /// A file's CRC32, as `7z` lists it and manifests record it.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, SerializeDisplay, DeserializeFromStr, derive_more::Display,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    SerializeDisplay,
+    DeserializeFromStr,
+    derive_more::From,
+    derive_more::Display,
 )]
 #[display("{_0:08X}")] // Writes 8 uppercase hex digits, keeping leading zeros.
 pub struct Crc32(u32);

@@ -249,7 +249,7 @@ mod tests {
         assert_eq!(
             entry.get("arguments"),
             Some(
-                r#"\"--game=Skyrim Special Edition\" \"--game-path=Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition\""#
+                r#""\"--game=Skyrim Special Edition\" \"--game-path=Z:/home/user/.local/share/Steam/steamapps/common/Skyrim Special Edition\"""#
             )
         );
         assert_eq!(entry.get("binary"), Some("Z:/opt/loot/LOOT.exe"));

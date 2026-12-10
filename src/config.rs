@@ -319,7 +319,7 @@ mod tests {
         let loot = loot.value.entry(&loot.key, &placeholders);
         assert_eq!(
             loot.get("arguments"),
-            Some("--game=Skyrim --game-path=Z:/game")
+            Some(r#""--game=Skyrim --game-path=Z:/game""#)
         );
         assert_eq!(loot.get("toolbar"), Some("true"));
         assert_eq!(loot.get("ownicon"), Some("true"));

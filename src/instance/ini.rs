@@ -11,21 +11,51 @@ use super::{Keyed, run_menu::RunMenu};
 #[as_ref(str)]
 pub struct IniValue(String);
 
+impl IniValue {
+    /// Escapes `value` for a Qt 6 ini file.
+    fn escape(value: &str) -> String {
+        let mut escaped = String::new();
+        let mut after_hex_escape = false; // `true` while the last piece written is a `\x` or `\0` escape.
+        for character in value.chars() {
+            let piece: String = match character {
+                // Escapes a hex digit right after `\x...` or `\0`, since Qt would read `\x1b` then `c` as `\x1bc`.
+                _ if after_hex_escape && character.is_ascii_hexdigit() => {
+                    format!(r"\x{:x}", u32::from(character))
+                }
+                '\0' => r"\0".into(),
+                '\x07' => r"\a".into(),
+                '\x08' => r"\b".into(),
+                '\x0c' => r"\f".into(),
+                '\n' => r"\n".into(),
+                '\r' => r"\r".into(),
+                '\t' => r"\t".into(),
+                '\x0b' => r"\v".into(),
+                '\\' | '"' => format!(r"\{character}"),
+                // Escapes other control characters as `\x` + their code in hex.
+                '\x01'..='\x1f' => format!(r"\x{:x}", u32::from(character)),
+                // Writes everything else as UTF-8.
+                _ => character.into(),
+            };
+
+            after_hex_escape = piece.starts_with(r"\x") || piece == r"\0";
+            escaped.push_str(&piece);
+        }
+
+        escaped
+    }
+}
+
 impl From<&str> for IniValue {
     fn from(value: &str) -> Self {
-        let escaped: String = value
-            // Qt escapes non-ASCII one UTF-16 unit at a time, as `\x` and four hex digits.
-            .encode_utf16()
-            // Escapes `\` and `"`, and writes non-ASCII as `\x` hex (`é` to `\x00e9`).
-            .map(|unit| match char::from_u32(u32::from(unit)) {
-                Some(character @ ('\\' | '"')) => format!("\\{character}"),
-                Some(character) if character.is_ascii() => character.to_string(),
-                _ => format!("\\x{unit:04x}"),
-            })
-            .collect();
+        // Doubles a leading `@`, since Qt reads `@` as the start of a typed value.
+        let escaped = if value.starts_with('@') {
+            Self::escape(&format!("@{value}"))
+        } else {
+            Self::escape(value)
+        };
 
-        // Qt quotes values it would otherwise trim or split into a list.
-        if escaped.trim() != escaped || escaped.contains([';', ',']) {
+        // Quotes values holding `;`, `,` or `=`, or starting or ending with a space.
+        if escaped.starts_with(' ') || escaped.ends_with(' ') || value.contains([';', ',', '=']) {
             Self(format!("\"{escaped}\""))
         } else {
             Self(escaped)
@@ -184,6 +214,9 @@ mod tests {
             r#"-D:\"C:\\Data\""#
         );
         assert_eq!(IniValue::from("a, b").as_ref(), r#""a, b""#);
-        assert_eq!(IniValue::from("Café").as_ref(), r"Caf\x00e9");
+        assert_eq!(IniValue::from("Grüße").as_ref(), "Grüße");
+        assert_eq!(IniValue::from("a\tb\x1bc").as_ref(), r"a\tb\x1b\x63");
+        assert_eq!(IniValue::from("--mode=fast").as_ref(), r#""--mode=fast""#);
+        assert_eq!(IniValue::from("@home").as_ref(), "@@home");
     }
 }

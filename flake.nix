@@ -26,16 +26,17 @@
         }:
         {
           imports = [ ./nix/home-manager ];
-          programs.modorganizer2.package =
-            lib.mkDefault
-              inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          programs.modorganizer2.package = lib.mkDefault (
+            pkgs.callPackage ./nix/wrapped.nix {
+              mo2rs-unwrapped = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.unwrapped;
+            }
+          );
         };
 
       perSystem =
         {
           pkgs,
           system,
-          lib,
           ...
         }:
         let
@@ -46,28 +47,19 @@
           craneLib = (inputs.crane.mkLib pkgs).overrideToolchain toolchain;
         in
         {
-          packages.default = craneLib.buildPackage {
-            src = craneLib.cleanCargoSource ./.;
-            nativeBuildInputs = with pkgs; [
-              makeWrapper
-              installShellFiles
-            ];
-            postInstall = ''
-              wrapProgram $out/bin/mo2 --prefix PATH : ${
-                with pkgs;
-                lib.makeBinPath [
-                  # Steam's sandbox hides `/tmp` by default and `mo2 nxm` needs it to reach the wineserver of a running MO2.
-                  (protontricks.override { steam = steam.override { privateTmp = false; }; })
-                  procps
-                  xvfb-run
-                ]
-              }
-              installShellCompletion --cmd mo2 \
-                --bash <(COMPLETE=bash $out/bin/mo2) \
-                --fish <(COMPLETE=fish $out/bin/mo2) \
-                --zsh <(COMPLETE=zsh $out/bin/mo2)
-            '';
-            meta.mainProgram = "mo2";
+          packages = rec {
+            unwrapped = craneLib.buildPackage {
+              src = craneLib.cleanCargoSource ./.;
+              nativeBuildInputs = [ pkgs.installShellFiles ];
+              postInstall = ''
+                installShellCompletion --cmd mo2 \
+                  --bash <(COMPLETE=bash $out/bin/mo2) \
+                  --fish <(COMPLETE=fish $out/bin/mo2) \
+                  --zsh <(COMPLETE=zsh $out/bin/mo2)
+              '';
+              meta.mainProgram = "mo2";
+            };
+            default = pkgs.callPackage ./nix/wrapped.nix { mo2rs-unwrapped = unwrapped; };
           };
 
           devShells.default =

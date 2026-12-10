@@ -6,7 +6,7 @@
 {
   options.programs.modorganizer2.package = lib.mkOption {
     type = lib.types.package;
-    defaultText = lib.literalExpression "mo2rs.packages.\${pkgs.stdenv.hostPlatform.system}.default";
+    defaultText = lib.literalMD "mo2rs, wrapped with this configuration's `pkgs`";
     description = "The mo2 package added to {option}`home.packages`.";
   };
 
